@@ -1,0 +1,372 @@
+"""End-to-end tests for Falcon Logistics APIs, security, uploads, and bulk Excel import."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from app import create_app
+from excel_import import TEMPLATE_COLUMNS
+from seed import seed_demo_data
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    db_path = tmp_path / "test.db"
+    upload_dir = tmp_path / "uploads"
+    app = create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "test-secret-key-not-for-prod",
+            "DATABASE_PATH": str(db_path),
+            "UPLOAD_DIR": str(upload_dir),
+            "SESSION_COOKIE_SECURE": False,
+        }
+    )
+    seed_demo_data(db_path=db_path, upload_dir=upload_dir)
+    with app.test_client() as test_client:
+        yield test_client
+
+
+def _get_csrf(client) -> str:
+    res = client.get("/api/auth/session")
+    assert res.status_code == 200
+    return res.get_json()["csrf_token"]
+
+
+def _login_admin(client) -> str:
+    csrf = _get_csrf(client)
+    res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@falconlogistics.local", "password": "falcon123"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 200
+    return res.get_json()["csrf_token"]
+
+
+def test_public_pages_and_no_embedded_tracking_on_home(client):
+    home = client.get("/")
+    assert home.status_code == 200
+    html = home.get_data(as_text=True)
+    assert "Falcon Logistics" in html
+    assert 'href="/track"' in html
+    assert 'href="/about"' in html
+    assert 'id="track-form"' not in html
+    assert 'id="customers"' in html
+
+    about = client.get("/about")
+    assert about.status_code == 200
+    about_html = about.get_data(as_text=True)
+    assert "Hanumant Uttekar" in about_html
+    assert 'id="customers"' in about_html
+    assert 'id="journey"' in about_html
+    assert 'id="track-form"' not in about_html
+
+    track = client.get("/track")
+    assert track.status_code == 200
+    assert 'id="track-form"' in track.get_data(as_text=True)
+
+
+def test_unauthenticated_protected_apis_rejected(client):
+    assert client.get("/api/dashboard").status_code == 401
+    assert client.get("/api/shipments").status_code == 401
+    assert client.get("/api/users").status_code == 401
+    assert client.get("/api/settings").status_code == 401
+
+
+def test_csrf_enforced_on_mutations(client):
+    _login_admin(client)
+    res = client.post("/api/shipments", json={"awb": "FLC-NO-CSRF"})
+    assert res.status_code == 403
+
+
+def test_public_tracking_excludes_pii_and_serves_receipt(client):
+    res = client.get("/api/public/track/FLC-SAMPLE-1001")
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["awb"] == "FLC-SAMPLE-1001"
+    assert body["has_receipt"] is True
+    assert len(body["events"]) >= 4
+    # Ensure no sender/recipient PII fields leak
+    for pii_key in ("consignor_name", "consignor_phone", "receiver_name", "receiver_phone", "internal_note", "rate"):
+        assert pii_key not in body
+
+    rcpt = client.get(body["receipt_url"])
+    assert rcpt.status_code == 200
+    assert rcpt.mimetype == "image/png"
+
+
+def test_create_shipment_with_receipt_and_status_timeline(client):
+    csrf = _login_admin(client)
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+    res = client.post(
+        "/api/shipments",
+        data={
+            "awb": "FLC-TEST-9001",
+            "booking_date": "2026-12-05",
+            "booking_type": "Cash",
+            "shipment_type": "Domestic",
+            "courier_company": "Falcon Express",
+            "shipment_mode": "Air",
+            "content_type": "Parcel",
+            "service_type": "Express",
+            "status": "Booked",
+            "consignor_name": "Alpha Sender",
+            "consignor_city": "Pune",
+            "consignor_pincode": "411017",
+            "receiver_name": "Beta Recipient",
+            "receiver_city": "Mumbai",
+            "receiver_pincode": "400001",
+            "pieces": "2",
+            "actual_weight": "3.5",
+            "rate": "750",
+            "is_cod": "0",
+            "receipt": (io.BytesIO(png_bytes), "pod-test.png"),
+        },
+        headers={"X-CSRF-Token": csrf},
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 201
+    created = res.get_json()
+    assert created["has_receipt"] is True
+    assert len(created["events"]) == 1
+
+    # Update status atomically
+    st_res = client.post(
+        f"/api/shipments/{created['id']}/status",
+        json={"status": "Delivered", "location": "Mumbai Hub", "note": "Signed at gate"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert st_res.status_code == 200
+    updated = st_res.get_json()
+    assert updated["status"] == "Delivered"
+    assert len(updated["events"]) == 2
+    assert updated["events"][-1]["status"] == "Delivered"
+
+    # Public tracking reflects the new event and receipt
+    pub = client.get("/api/public/track/FLC-TEST-9001").get_json()
+    assert pub["status"] == "Delivered"
+    assert len(pub["events"]) == 2
+    assert pub["has_receipt"] is True
+
+    # Invalid file magic bytes rejected
+    bad = client.post(
+        f"/api/shipments/{created['id']}/receipt",
+        data={"receipt": (io.BytesIO(b"not-a-real-png"), "fake.png")},
+        headers={"X-CSRF-Token": csrf},
+        content_type="multipart/form-data",
+    )
+    assert bad.status_code == 400
+
+
+def test_bulk_excel_preview_and_commit(client):
+    csrf = _login_admin(client)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Shipments"
+    ws.append(TEMPLATE_COLUMNS)
+    # Row 2: Valid Credit with quotation (blank Rate allowed)
+    row_valid = [""] * len(TEMPLATE_COLUMNS)
+    idx = {name: i for i, name in enumerate(TEMPLATE_COLUMNS)}
+    row_valid[idx["BookingDate"]] = "05-12-2026"
+    row_valid[idx["BookingType"]] = "Credit with quotation"
+    row_valid[idx["AwbNo"]] = "FLC-XLS-7001"
+    row_valid[idx["ContentType"]] = "NDOX"
+    row_valid[idx["ShipmentType"]] = "Domestic"
+    row_valid[idx["ServiceType"]] = "Regular"
+    row_valid[idx["ShipmentMode"]] = "Surface"
+    row_valid[idx["CourierCompany"]] = "Falcon"
+    row_valid[idx["ConsignorFullName"]] = "Gamma Corp"
+    row_valid[idx["ConsignorCity"]] = "Pune"
+    row_valid[idx["ConsignorPincode"]] = "411017"
+    row_valid[idx["ReceiverFullName"]] = "Delta Stores"
+    row_valid[idx["ReceiverCity"]] = "Surat"
+    row_valid[idx["ReceiverPincode"]] = "395003"
+    row_valid[idx["NoOfPieces"]] = 2
+    row_valid[idx["ActualWeight"]] = 5.0
+    ws.append(row_valid)
+
+    # Row 3: Exact user sample format (credit without quotation, blank AWB -> auto-generated, ndox, Fasttrack, air, bluedart, blank cities + 6-digit pincodes, company)
+    row_user_fmt = [""] * len(TEMPLATE_COLUMNS)
+    row_user_fmt[idx["BookingDate"]] = "2026-08-07"
+    row_user_fmt[idx["BookingType"]] = "credit without quotation"
+    row_user_fmt[idx["AwbNo"]] = ""
+    row_user_fmt[idx["ContentType"]] = "ndox"
+    row_user_fmt[idx["ShipmentType"]] = "domestic"
+    row_user_fmt[idx["ServiceType"]] = "Fasttrack"
+    row_user_fmt[idx["ShipmentMode"]] = "air"
+    row_user_fmt[idx["CourierCompany"]] = "bluedart"
+    row_user_fmt[idx["ConsignorFullName"]] = "Test Consignor"
+    row_user_fmt[idx["ConsignorPincode"]] = 411001
+    row_user_fmt[idx["ReceiverFullName"]] = "ABS"
+    row_user_fmt[idx["ReceiverPincode"]] = 110001
+    row_user_fmt[idx["RiskCoverType"]] = "company"
+    row_user_fmt[idx["NoOfPieces"]] = 1
+    row_user_fmt[idx["ActualWeight"]] = 2
+    row_user_fmt[idx["Rate"]] = 1000
+    ws.append(row_user_fmt)
+
+    # Row 4: Invalid (bad pincode & missing rate for Cash)
+    row_bad = list(row_valid)
+    row_bad[idx["AwbNo"]] = "FLC-XLS-7002"
+    row_bad[idx["BookingType"]] = "Cash"
+    row_bad[idx["ReceiverPincode"]] = "123"
+    ws.append(row_bad)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+
+    prev_res = client.post(
+        "/api/shipments/import/preview",
+        data={"file": (buf, "import.xlsx")},
+        headers={"X-CSRF-Token": csrf},
+        content_type="multipart/form-data",
+    )
+    assert prev_res.status_code == 200
+    prev = prev_res.get_json()
+    assert prev["total_rows"] == 3
+    assert prev["valid_rows"] == 2
+    assert prev["invalid_rows"] == 1
+    assert prev["rows"][1]["awb_autogenerated"] is True
+    assert prev["rows"][1]["normalized"]["booking_type"] == "Credit without quotation"
+    assert prev["rows"][1]["normalized"]["content_type"] == "NDOX"
+    assert prev["rows"][1]["normalized"]["courier_company"] == "Bluedart"
+    assert prev["rows"][1]["normalized"]["risk_cover_type"] == "Company"
+
+    valid_only = [r for r in prev["rows"] if r["valid"]]
+    commit_res = client.post(
+        "/api/shipments/import/commit",
+        json={"rows": valid_only},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert commit_res.status_code == 201
+    assert commit_res.get_json()["imported_count"] == 2
+
+
+def test_last_admin_protection_and_csv_export(client):
+    csrf = _login_admin(client)
+    users = client.get("/api/users").get_json()["users"]
+    admin = next(u for u in users if u["email"] == "admin@falconlogistics.local")
+
+    # Cannot demote the only active admin
+    demote = client.put(
+        f"/api/users/{admin['id']}",
+        json={
+            "name": admin["name"],
+            "email": admin["email"],
+            "phone": admin["phone"],
+            "branch": admin["branch"],
+            "role": "operator",
+            "is_active": True,
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert demote.status_code == 400
+
+    csv_res = client.get("/api/shipments/export")
+    assert csv_res.status_code == 200
+    assert "FLC-SAMPLE-1001" in csv_res.get_data(as_text=True)
+
+
+def test_admin_settings_hero_opacity_update_and_home_rendering(client):
+    csrf = _login_admin(client)
+    cur_res = client.get("/api/settings")
+    assert cur_res.status_code == 200
+    s = cur_res.get_json()["settings"]
+    assert s["hero_bg_opacity"] == 24
+
+    bad_res = client.put(
+        "/api/settings",
+        json={**s, "hero_bg_opacity": 150},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert bad_res.status_code == 400
+    assert "hero_bg_opacity" in bad_res.get_json()["fields"]
+
+    ok_res = client.put(
+        "/api/settings",
+        json={**s, "hero_bg_opacity": 42},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.get_json()["settings"]["hero_bg_opacity"] == 42
+
+    home_html = client.get("/").get_data(as_text=True)
+    assert 'data-bg-opacity="42"' in home_html
+    assert "--hero-bg-opacity: 0.42;" in home_html
+
+
+def test_admin_homepage_background_and_opacity(client):
+    assert client.get("/api/homepage-settings").status_code == 401
+    csrf = _login_admin(client)
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+    # Reject non-image upload cleanly
+    bad_bg = client.post(
+        "/api/homepage-settings/background",
+        data={"hero_bg_opacity": "35", "background_image": (io.BytesIO(b"%PDF-1.4\n"), "doc.pdf")},
+        content_type="multipart/form-data",
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert bad_bg.status_code == 400
+
+    # Update background image & opacity
+    ok_bg = client.post(
+        "/api/homepage-settings/background",
+        data={"hero_bg_opacity": "36", "background_image": (io.BytesIO(png_bytes), "custom-bg.png")},
+        content_type="multipart/form-data",
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert ok_bg.status_code == 200
+    bg_body = ok_bg.get_json()
+    assert bg_body["hero_bg_opacity"] == 36
+    assert bg_body["hero_bg_is_custom"] is True
+    assert bg_body["hero_bg_url"].startswith("/media/homepage/hp_")
+    assert client.get(bg_body["hero_bg_url"]).status_code == 200
+
+    # Home page renders custom background without removed slider
+    home_html = client.get("/").get_data(as_text=True)
+    assert bg_body["hero_bg_url"] in home_html
+    assert 'data-bg-opacity="36"' in home_html
+    assert 'id="hero-slider"' not in home_html
+
+    # Reset background back to default
+    rst_bg = client.post(
+        "/api/homepage-settings/background",
+        json={"hero_bg_opacity": 24, "reset_image": True},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert rst_bg.status_code == 200
+    assert rst_bg.get_json()["hero_bg_is_custom"] is False
+
+
+def test_vercel_entrypoint_and_serverless_showcase_boot(tmp_path, monkeypatch):
+    import importlib
+
+    db_file = tmp_path / "vercel_showcase.db"
+    up_dir = tmp_path / "vercel_uploads" / "receipts"
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("UPLOAD_DIR", str(up_dir))
+    monkeypatch.setenv("SECRET_KEY", "test-vercel-secret-key")
+
+    from app import create_app
+
+    vercel_app = create_app()
+    with vercel_app.test_client() as vc:
+        assert vc.get("/").status_code == 200
+        assert vc.get("/about").status_code == 200
+        assert vc.get("/track").status_code == 200
+        track_res = vc.get("/api/public/track/FLC-SAMPLE-1001")
+        assert track_res.status_code == 200
+        assert track_res.get_json()["has_receipt"] is True
+
+    api_mod = importlib.import_module("api.index")
+    assert hasattr(api_mod, "app")

@@ -1,0 +1,2426 @@
+"use strict";
+
+document.addEventListener("DOMContentLoaded", () => {
+  const options = JSON.parse(document.getElementById("app-options-json").textContent || "{}");
+  let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+
+  const state = {
+    user: null,
+    activeSection: "overview",
+    shipments: [],
+    pickupAddresses: [],
+    settings: null,
+    dashboardData: null,
+    chartMode: "count",
+    editingShipmentId: null,
+    activeDetailShipment: null,
+    editingUserId: null,
+    editingPickupId: null,
+    bulkPreviewRows: [],
+    bulkFile: null,
+    confirmCallback: null,
+    cameraStream: null,
+    cameraTimer: null,
+  };
+
+  // ---------- Utility Helpers ----------
+
+  function showToast(msg, kind = "info") {
+    const region = document.getElementById("toast-region");
+    const el = document.createElement("div");
+    el.className = `toast ${kind === "success" ? "is-success" : kind === "error" ? "is-error" : ""}`;
+    el.textContent = msg;
+    region.appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  function formatMoney(val) {
+    if (val === null || val === undefined || val === "") return "Quotation";
+    const n = Number(val);
+    if (Number.isNaN(n)) return "Quotation";
+    return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function formatTimestamp(iso) {
+    if (!iso) return "";
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return dt.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function statusBadge(status) {
+    const span = document.createElement("span");
+    span.className = "status-chip status-" + String(status || "").replace(/\s+/g, "-");
+    span.textContent = status;
+    return span;
+  }
+
+  function el(tag, props = {}, children = []) {
+    const node = document.createElement(tag);
+    Object.entries(props).forEach(([k, v]) => {
+      if (k === "className") node.className = v;
+      else if (k === "textContent") node.textContent = v;
+      else if (k === "dataset") Object.assign(node.dataset, v);
+      else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+    });
+    children.forEach((c) => {
+      if (typeof c === "string") node.appendChild(document.createTextNode(c));
+      else if (c) node.appendChild(c);
+    });
+    return node;
+  }
+
+  async function apiFetch(url, opts = {}) {
+    const headers = new Headers(opts.headers || {});
+    const method = (opts.method || "GET").toUpperCase();
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+    if (opts.json !== undefined) {
+      headers.set("Content-Type", "application/json");
+      opts.body = JSON.stringify(opts.json);
+      delete opts.json;
+    }
+    const resp = await fetch(url, { ...opts, headers, credentials: "same-origin" });
+    const contentType = resp.headers.get("content-type") || "";
+    const data = contentType.includes("application/json") ? await resp.json().catch(() => ({})) : {};
+    if (resp.status === 401 && !url.includes("/api/auth/")) {
+      state.user = null;
+      renderAuthGate();
+      throw new Error(data.error || "Session expired. Please sign in again.");
+    }
+    if (!resp.ok) {
+      const err = new Error(data.error || `Request failed (${resp.status})`);
+      err.fields = data.fields || {};
+      err.status = resp.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  function populateSelect(selectEl, items, includeAll = false, allLabel = "All") {
+    selectEl.innerHTML = "";
+    if (includeAll) {
+      selectEl.appendChild(el("option", { value: "All", textContent: allLabel }));
+    }
+    items.forEach((item) => {
+      selectEl.appendChild(el("option", { value: item, textContent: item }));
+    });
+  }
+
+  function openDialog(id) {
+    const dlg = document.getElementById(id);
+    if (dlg && !dlg.open) dlg.showModal();
+  }
+
+  function closeDialog(id) {
+    const dlg = document.getElementById(id);
+    if (dlg && dlg.open) dlg.close();
+  }
+
+  document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => closeDialog(btn.getAttribute("data-close-dialog")));
+  });
+
+  // Fallback click-outside dismiss only for non-form info dialogs; form dialogs stay safe from accidental loss
+  document.getElementById("scan-dialog").addEventListener("close", stopCamera);
+
+  // ---------- Auth & Navigation ----------
+
+  const authView = document.getElementById("auth-view");
+  const workspaceView = document.getElementById("workspace-view");
+  const loginForm = document.getElementById("login-form");
+  const authError = document.getElementById("auth-error");
+  const noUsersBanner = document.getElementById("auth-no-users-banner");
+  const loginPw = document.getElementById("login-password");
+  const togglePwBtn = document.getElementById("login-toggle-pw");
+
+  togglePwBtn.addEventListener("click", () => {
+    const showing = loginPw.type === "text";
+    loginPw.type = showing ? "password" : "text";
+    togglePwBtn.setAttribute("aria-pressed", String(!showing));
+    togglePwBtn.textContent = showing ? "Show" : "Hide";
+  });
+
+  loginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    authError.hidden = true;
+    const submitBtn = document.getElementById("login-submit-btn");
+    submitBtn.disabled = true;
+    try {
+      const data = await apiFetch("/api/auth/login", {
+        method: "POST",
+        json: {
+          email: document.getElementById("login-email").value.trim(),
+          password: loginPw.value,
+        },
+      });
+      if (data.csrf_token) csrfToken = data.csrf_token;
+      state.user = data.user;
+      loginPw.value = "";
+      await enterWorkspace();
+    } catch (err) {
+      authError.textContent = err.message;
+      authError.hidden = false;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("logout-btn").addEventListener("click", async () => {
+    try {
+      const data = await apiFetch("/api/auth/logout", { method: "POST" });
+      if (data.csrf_token) csrfToken = data.csrf_token;
+    } catch (_e) {
+      // ignore
+    }
+    state.user = null;
+    renderAuthGate();
+  });
+
+  function renderAuthGate(hasUsers = true) {
+    authView.hidden = false;
+    authView.style.display = "";
+    workspaceView.hidden = true;
+    workspaceView.style.display = "none";
+    noUsersBanner.hidden = hasUsers;
+  }
+
+  function isOperatorOrAdmin() {
+    return state.user && (state.user.role === "admin" || state.user.role === "operator");
+  }
+
+  function isAdmin() {
+    return state.user && state.user.role === "admin";
+  }
+
+  async function initSession() {
+    initFormOptions();
+    try {
+      const sess = await apiFetch("/api/auth/session");
+      if (sess.csrf_token) csrfToken = sess.csrf_token;
+      if (sess.authenticated && sess.user) {
+        state.user = sess.user;
+        await enterWorkspace();
+      } else {
+        renderAuthGate(sess.has_users !== false);
+      }
+    } catch (_err) {
+      renderAuthGate(true);
+    }
+  }
+
+  function initFormOptions() {
+    populateSelect(document.getElementById("filter-status"), options.statuses || [], true, "All statuses");
+    populateSelect(document.getElementById("detail-new-status"), options.statuses || []);
+    populateSelect(document.getElementById("sf-booking-type"), options.booking_types || []);
+    populateSelect(document.getElementById("sf-shipment-type"), options.shipment_types || []);
+    populateSelect(document.getElementById("sf-mode"), options.shipment_modes || []);
+    populateSelect(document.getElementById("sf-content-type"), options.content_types || []);
+    populateSelect(document.getElementById("sf-service-type"), options.service_types || []);
+    populateSelect(document.getElementById("sf-status"), options.statuses || []);
+    populateSelect(document.getElementById("set-default-mode"), options.shipment_modes || []);
+    populateSelect(document.getElementById("set-default-service"), options.service_types || []);
+    populateSelect(document.getElementById("uf-role"), options.roles || []);
+
+    const datalist = document.getElementById("courier-datalist");
+    datalist.innerHTML = "";
+    (options.couriers || []).forEach((c) => datalist.appendChild(el("option", { value: c })));
+  }
+
+  async function enterWorkspace() {
+    authView.hidden = true;
+    authView.style.display = "none";
+    workspaceView.hidden = false;
+    workspaceView.style.display = "";
+
+    document.getElementById("sidebar-user-name").textContent = state.user.name;
+    document.getElementById("sidebar-user-meta").textContent = `${state.user.role} · ${state.user.branch}`;
+
+    const canWrite = isOperatorOrAdmin();
+    document.getElementById("topbar-create-btn").hidden = !canWrite;
+    document.getElementById("overview-create-btn").hidden = !canWrite;
+    document.getElementById("shipments-create-btn").hidden = !canWrite;
+    document.getElementById("open-bulk-btn").hidden = !canWrite;
+    document.getElementById("nav-users-item").hidden = !isAdmin();
+    document.getElementById("nav-homepage-item").hidden = !isAdmin();
+
+    // Support direct subpaths like /app/shipments or /app/homepage
+    const path = window.location.pathname.replace(/^\/app\/?/, "");
+    let initial = "overview";
+    if (["overview", "shipments", "users", "settings", "homepage"].includes(path)) {
+      initial = (path === "users" || path === "homepage") && !isAdmin() ? "overview" : path;
+    }
+
+    await loadSettings();
+    await switchSection(initial, false);
+  }
+
+  const sidebar = document.getElementById("ops-sidebar");
+  const mobileMenuBtn = document.getElementById("ops-mobile-menu-btn");
+  mobileMenuBtn.addEventListener("click", () => {
+    const open = sidebar.classList.toggle("is-open");
+    mobileMenuBtn.setAttribute("aria-expanded", String(open));
+  });
+
+  document.querySelectorAll(".ops-nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-nav");
+      sidebar.classList.remove("is-open");
+      mobileMenuBtn.setAttribute("aria-expanded", "false");
+      switchSection(target, true);
+    });
+  });
+
+  async function switchSection(section, pushHistory = true) {
+    state.activeSection = section;
+    const titles = {
+      overview: "Overview",
+      shipments: "Shipments",
+      users: "Users & team",
+      homepage: "Home Page Settings",
+      settings: "Settings",
+    };
+    document.getElementById("topbar-section-title").textContent = titles[section] || "Overview";
+
+    document.querySelectorAll(".ops-nav-btn").forEach((b) => {
+      if (b.getAttribute("data-nav") === section) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
+
+    ["overview", "shipments", "users", "homepage", "settings"].forEach((s) => {
+      document.getElementById(`view-${s}`).hidden = s !== section;
+    });
+
+    if (pushHistory) {
+      const nextUrl = section === "overview" ? "/app" : `/app/${section}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+
+    if (section === "overview") await loadOverview();
+    else if (section === "shipments") await loadShipments();
+    else if (section === "users") await loadUsers();
+    else if (section === "homepage") await loadHomepageSettings();
+    else if (section === "settings") await loadSettings();
+  }
+
+  document.getElementById("overview-view-all-btn").addEventListener("click", () => switchSection("shipments"));
+
+  // ---------- Overview Dashboard ----------
+
+  function greetingPrefix() {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning";
+    if (h < 17) return "Good afternoon";
+    return "Good evening";
+  }
+
+  function svgEl(tag, attrs = {}, children = []) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    Object.entries(attrs).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+    });
+    children.forEach((c) => {
+      if (typeof c === "string") node.appendChild(document.createTextNode(c));
+      else if (c) node.appendChild(c);
+    });
+    return node;
+  }
+
+  function renderSevenDayChart(data) {
+    const chart = document.getElementById("seven-day-chart");
+    const hoverStrip = document.getElementById("seven-day-hover-info");
+    chart.innerHTML = "";
+
+    const days = data.seven_day_activity || [];
+    const total7Count = days.reduce((acc, d) => acc + d.count, 0);
+    const total7Rev = days.reduce((acc, d) => acc + Number(d.revenue || 0), 0);
+    document.getElementById("chart-total-label").textContent =
+      `${total7Count} booked · ${formatMoney(total7Rev)} in last 7 days`;
+
+    if (data.total_shipments === 0) {
+      chart.className = "empty-state";
+      chart.textContent = "No shipments recorded yet. Create or import shipments to view 7-day booking activity.";
+      hoverStrip.hidden = true;
+      document.getElementById("seven-day-figcaption").textContent = "No shipment activity recorded yet.";
+      return;
+    }
+
+    chart.className = "svg-chart-wrap";
+    hoverStrip.hidden = false;
+    const isRev = state.chartMode === "revenue";
+    const values = days.map((d) => (isRev ? Number(d.revenue || 0) : d.count));
+
+    // Nice ceiling for Y-axis ticks
+    const rawMax = Math.max(isRev ? 100 : 1, ...values);
+    let step;
+    if (isRev) {
+      const rough = rawMax / 4;
+      const mag = Math.pow(10, Math.floor(Math.log10(rough || 1)));
+      step = Math.ceil(rough / mag) * mag;
+      if (step < 100) step = 100;
+    } else {
+      step = Math.max(1, Math.ceil(rawMax / 4));
+    }
+    const yMax = step * 4;
+
+    const W = 640;
+    const H = 250;
+    const padL = isRev ? 62 : 38;
+    const padR = 16;
+    const padT = 22;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const svg = svgEl("svg", {
+      class: "svg-chart",
+      viewBox: `0 0 ${W} ${H}`,
+      "aria-hidden": "true",
+    });
+
+    const defs = svgEl("defs", {}, [
+      svgEl("linearGradient", { id: "falconBarGrad", x1: "0%", y1: "0%", x2: "0%", y2: "100%" }, [
+        svgEl("stop", { offset: "0%", "stop-color": "#FB9662" }),
+        svgEl("stop", { offset: "100%", "stop-color": "#383080" }),
+      ]),
+      svgEl("linearGradient", { id: "falconAreaGrad", x1: "0%", y1: "0%", x2: "0%", y2: "100%" }, [
+        svgEl("stop", { offset: "0%", "stop-color": "#383080", "stop-opacity": "0.18" }),
+        svgEl("stop", { offset: "100%", "stop-color": "#383080", "stop-opacity": "0.01" }),
+      ]),
+    ]);
+    svg.appendChild(defs);
+
+    // Gridlines + Y-axis labels (0..4 steps)
+    for (let i = 0; i <= 4; i++) {
+      const tickVal = step * i;
+      const y = padT + plotH - (i / 4) * plotH;
+      svg.appendChild(
+        svgEl("line", {
+          x1: padL,
+          y1: y,
+          x2: W - padR,
+          y2: y,
+          stroke: i === 0 ? "#C6C1DC" : "#E6E3F1",
+          "stroke-width": i === 0 ? "1.5" : "1",
+          "stroke-dasharray": i === 0 ? "" : "4 4",
+        })
+      );
+      const tickLabel = isRev
+        ? tickVal >= 1000
+          ? `₹${(tickVal / 1000).toFixed(tickVal % 1000 === 0 ? 0 : 1)}k`
+          : `₹${tickVal}`
+        : String(tickVal);
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: padL - 8,
+            y: y + 4,
+            "text-anchor": "end",
+            "font-size": "11",
+            "font-weight": "600",
+            fill: "#686480",
+          },
+          [tickLabel]
+        )
+      );
+    }
+
+    const slotW = plotW / Math.max(1, days.length);
+    const barW = Math.min(34, slotW * 0.44);
+
+    // Trend area & line coordinates
+    const points = days.map((d, idx) => {
+      const v = values[idx];
+      const cx = padL + slotW * idx + slotW / 2;
+      const cy = padT + plotH - (v / yMax) * plotH;
+      return { cx, cy, v, d };
+    });
+
+    if (points.length > 1) {
+      let lineD = `M ${points[0].cx} ${points[0].cy}`;
+      for (let i = 0; i < points.length - 1; i++) {
+        const p0 = points[i];
+        const p1 = points[i + 1];
+        const mx = (p0.cx + p1.cx) / 2;
+        lineD += ` C ${mx} ${p0.cy}, ${mx} ${p1.cy}, ${p1.cx} ${p1.cy}`;
+      }
+      const areaD = `${lineD} L ${points[points.length - 1].cx} ${padT + plotH} L ${points[0].cx} ${padT + plotH} Z`;
+      svg.appendChild(svgEl("path", { d: areaD, fill: "url(#falconAreaGrad)" }));
+      svg.appendChild(
+        svgEl("path", {
+          d: lineD,
+          fill: "none",
+          stroke: "#383080",
+          "stroke-width": "2.25",
+          "stroke-linecap": "round",
+          opacity: "0.75",
+        })
+      );
+    }
+
+    function updateHoverInfo(d) {
+      hoverStrip.innerHTML = "";
+      hoverStrip.appendChild(el("span", { textContent: `${d.label} (${d.date})` }));
+      hoverStrip.appendChild(
+        el("span", {
+          style: "color: var(--falcon-purple);",
+          textContent: `${d.count} shipment${d.count === 1 ? "" : "s"} · ${formatMoney(d.revenue)}`,
+        })
+      );
+    }
+
+    points.forEach(({ cx, cy, v, d }) => {
+      const xStart = cx - slotW / 2 + 4;
+      const barH = Math.max(v > 0 ? 6 : 2, padT + plotH - cy);
+      const barY = padT + plotH - barH;
+
+      const grp = svgEl("g", {
+        class: "chart-day-group",
+        tabindex: "0",
+        role: "button",
+        "aria-label": `${d.label}: ${d.count} shipments, ${formatMoney(d.revenue)}`,
+      });
+
+      grp.appendChild(
+        svgEl("rect", {
+          class: "chart-day-bg",
+          x: xStart,
+          y: padT - 6,
+          width: slotW - 8,
+          height: plotH + 10,
+          rx: 10,
+        })
+      );
+
+      grp.appendChild(
+        svgEl("rect", {
+          class: "chart-bar-rect",
+          x: cx - barW / 2,
+          y: barY,
+          width: barW,
+          height: barH,
+          rx: 7,
+          fill: v > 0 ? "url(#falconBarGrad)" : "#E2DFEE",
+          opacity: v > 0 ? "0.92" : "0.65",
+        })
+      );
+
+      grp.appendChild(
+        svgEl("circle", {
+          cx,
+          cy,
+          r: v > 0 ? 4.5 : 3,
+          fill: v > 0 ? "#FB9662" : "#C6C1DC",
+          stroke: "#FFFFFF",
+          "stroke-width": "2",
+        })
+      );
+
+      const valLabel = isRev
+        ? v === 0
+          ? "₹0"
+          : v >= 1000
+          ? `₹${(v / 1000).toFixed(1)}k`
+          : `₹${Math.round(v)}`
+        : String(v);
+
+      grp.appendChild(
+        svgEl(
+          "text",
+          {
+            x: cx,
+            y: Math.max(12, barY - 8),
+            "text-anchor": "middle",
+            "font-size": "11.5",
+            "font-weight": "700",
+            fill: v > 0 ? "#282261" : "#686480",
+          },
+          [valLabel]
+        )
+      );
+
+      grp.appendChild(
+        svgEl(
+          "text",
+          {
+            x: cx,
+            y: H - 10,
+            "text-anchor": "middle",
+            "font-size": "11.5",
+            "font-weight": "600",
+            fill: "#4A4763",
+          },
+          [d.label]
+        )
+      );
+
+      grp.addEventListener("mouseenter", () => updateHoverInfo(d));
+      grp.addEventListener("focus", () => updateHoverInfo(d));
+      svg.appendChild(grp);
+    });
+
+    chart.appendChild(svg);
+    if (days.length) {
+      const peak = days.reduce((best, cur) => (cur.count >= best.count ? cur : best), days[0]);
+      updateHoverInfo(peak);
+    }
+
+    document.getElementById("seven-day-figcaption").textContent = days
+      .map((d) => `${d.label}: ${d.count} shipments (${formatMoney(d.revenue)})`)
+      .join(", ");
+  }
+
+  function renderOperationalSnapshot(data) {
+    const snap = document.getElementById("snapshot-list");
+    snap.innerHTML = "";
+
+    snap.appendChild(
+      el("div", { className: "snapshot-top-cards" }, [
+        el("div", { className: "snapshot-mini-card" }, [
+          el("span", { textContent: "Open COD to collect" }),
+          el("strong", { textContent: formatMoney(data.open_cod_amount) }),
+        ]),
+        el("div", { className: "snapshot-mini-card" }, [
+          el("span", { textContent: "Total parcel weight" }),
+          el("strong", { textContent: `${Number(data.total_weight || 0).toFixed(2)} kg` }),
+        ]),
+      ])
+    );
+
+    const statusMeta = [
+      { key: "Delivered", color: "#146A3A" },
+      { key: "Out for Delivery", color: "#FB9662" },
+      { key: "In Transit", color: "#D97706" },
+      { key: "Picked Up", color: "#6366F1" },
+      { key: "Booked", color: "#383080" },
+      { key: "Exception", color: "#DC2626" },
+      { key: "RTO", color: "#991B1B" },
+    ];
+    const counts = data.status_breakdown || {};
+    const total = Object.values(counts).reduce((acc, n) => acc + Number(n || 0), 0);
+
+    if (total === 0) {
+      snap.appendChild(
+        el("div", { className: "empty-state", style: "padding:1.25rem 0.5rem;", textContent: "No active shipments to chart yet." })
+      );
+      return;
+    }
+
+    const r = 52;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    const donutSvg = svgEl("svg", {
+      class: "donut-svg",
+      viewBox: "0 0 140 140",
+      role: "img",
+      "aria-label": `Delivery status mix across ${total} total shipments`,
+    });
+
+    donutSvg.appendChild(
+      svgEl("circle", {
+        cx: 70,
+        cy: 70,
+        r,
+        fill: "none",
+        stroke: "#EFEFF9",
+        "stroke-width": "18",
+      })
+    );
+
+    statusMeta.forEach(({ key, color }) => {
+      const cnt = Number(counts[key] || 0);
+      if (cnt <= 0) return;
+      const segLen = (cnt / total) * circ;
+      donutSvg.appendChild(
+        svgEl("circle", {
+          cx: 70,
+          cy: 70,
+          r,
+          fill: "none",
+          stroke: color,
+          "stroke-width": "18",
+          "stroke-dasharray": `${segLen} ${circ - segLen}`,
+          "stroke-dashoffset": `${-offset}`,
+          transform: "rotate(-90 70 70)",
+        })
+      );
+      offset += segLen;
+    });
+
+    donutSvg.appendChild(
+      svgEl(
+        "text",
+        {
+          x: 70,
+          y: 67,
+          "text-anchor": "middle",
+          "font-size": "24",
+          "font-weight": "800",
+          fill: "#18162B",
+        },
+        [String(total)]
+      )
+    );
+    donutSvg.appendChild(
+      svgEl(
+        "text",
+        {
+          x: 70,
+          y: 85,
+          "text-anchor": "middle",
+          "font-size": "10.5",
+          "font-weight": "700",
+          fill: "#686480",
+        },
+        ["TOTAL"]
+      )
+    );
+
+    const meters = el("div", { className: "status-meter-list" });
+    statusMeta.forEach(({ key, color }) => {
+      const cnt = Number(counts[key] || 0);
+      const pct = Math.round((cnt / total) * 100);
+      meters.appendChild(
+        el("div", { className: "status-meter-row" }, [
+          el("div", { className: "status-meter-head" }, [
+            el("span", {}, [
+              el("span", { className: "status-meter-dot", style: `background:${color};` }),
+              document.createTextNode(key),
+            ]),
+            el("span", { style: "color:var(--ink-secondary);", textContent: `${cnt} (${pct}%)` }),
+          ]),
+          el("div", { className: "status-meter-track" }, [
+            el("div", {
+              className: "status-meter-fill",
+              style: `width:${pct}%;background:${color};`,
+            }),
+          ]),
+        ])
+      );
+    });
+
+    snap.appendChild(el("div", { className: "snapshot-donut-layout" }, [donutSvg, meters]));
+  }
+
+  document.getElementById("chart-mode-count").addEventListener("click", () => {
+    state.chartMode = "count";
+    document.getElementById("chart-mode-count").classList.add("is-active");
+    document.getElementById("chart-mode-count").setAttribute("aria-pressed", "true");
+    document.getElementById("chart-mode-revenue").classList.remove("is-active");
+    document.getElementById("chart-mode-revenue").setAttribute("aria-pressed", "false");
+    if (state.dashboardData) renderSevenDayChart(state.dashboardData);
+  });
+
+  document.getElementById("chart-mode-revenue").addEventListener("click", () => {
+    state.chartMode = "revenue";
+    document.getElementById("chart-mode-revenue").classList.add("is-active");
+    document.getElementById("chart-mode-revenue").setAttribute("aria-pressed", "true");
+    document.getElementById("chart-mode-count").classList.remove("is-active");
+    document.getElementById("chart-mode-count").setAttribute("aria-pressed", "false");
+    if (state.dashboardData) renderSevenDayChart(state.dashboardData);
+  });
+
+  async function loadOverview() {
+    const branchSel = document.getElementById("overview-branch-filter");
+    const branch = branchSel.value || "All";
+    const firstName = (state.user?.name || "Team").split(" ")[0];
+    document.getElementById("overview-greeting").textContent = `${greetingPrefix()}, ${firstName}`;
+    document.getElementById("overview-date").textContent = new Date().toLocaleDateString(undefined, {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+
+    try {
+      const data = await apiFetch(`/api/dashboard?branch=${encodeURIComponent(branch)}`);
+      state.dashboardData = data;
+
+      // Update branch options while preserving current selection
+      const prev = branchSel.value;
+      branchSel.innerHTML = "";
+      branchSel.appendChild(el("option", { value: "All", textContent: "All branches" }));
+      (data.branches || []).forEach((b) => branchSel.appendChild(el("option", { value: b, textContent: b })));
+      if ([...branchSel.options].some((o) => o.value === prev)) branchSel.value = prev;
+
+      document.getElementById("kpi-total").textContent = String(data.total_shipments);
+      document.getElementById("kpi-in-motion").textContent = String(data.in_motion_shipments);
+      document.getElementById("kpi-delivered").textContent = String(data.delivered_shipments);
+      document.getElementById("kpi-revenue").textContent = formatMoney(data.current_month_revenue);
+
+      renderSevenDayChart(data);
+      renderOperationalSnapshot(data);
+
+      // Recent table
+      const tbody = document.getElementById("recent-shipments-body");
+      tbody.innerHTML = "";
+      const recent = data.recent_shipments || [];
+      if (!recent.length) {
+        const tr = el("tr", {}, [
+          el("td", { colSpan: 7, className: "empty-state", textContent: "No shipments yet. Use Create shipment or Bulk Excel upload to begin." }),
+        ]);
+        tbody.appendChild(tr);
+      } else {
+        recent.forEach((r) => {
+          const openBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "Open" });
+          openBtn.addEventListener("click", () => openDetailDialog(r.id));
+          tbody.appendChild(
+            el("tr", {}, [
+              el("th", { scope: "row", className: "awb-mono", textContent: r.awb }),
+              el("td", { dataset: { label: "Recipient" }, textContent: r.receiver_name }),
+              el("td", { dataset: { label: "Route" }, textContent: r.route }),
+              el("td", { dataset: { label: "Courier" }, textContent: r.courier_company }),
+              el("td", { dataset: { label: "Booking Date" }, textContent: r.booking_date }),
+              el("td", { dataset: { label: "Status" } }, [statusBadge(r.status)]),
+              el("td", { dataset: { label: "Action" } }, [openBtn]),
+            ])
+          );
+        });
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  document.getElementById("overview-branch-filter").addEventListener("change", loadOverview);
+
+  // ---------- Shipments List & Export ----------
+
+  function shipmentQueryParams() {
+    const params = new URLSearchParams();
+    const q = document.getElementById("filter-q").value.trim();
+    const status = document.getElementById("filter-status").value;
+    const courier = document.getElementById("filter-courier").value;
+    const dateFrom = document.getElementById("filter-date-from").value;
+    const dateTo = document.getElementById("filter-date-to").value;
+    const archived = document.getElementById("filter-archived").value;
+    if (q) params.set("q", q);
+    if (status && status !== "All") params.set("status", status);
+    if (courier && courier !== "All") params.set("courier", courier);
+    if (dateFrom) params.set("date_from", dateFrom);
+    if (dateTo) params.set("date_to", dateTo);
+    params.set("archived", archived || "0");
+    return params;
+  }
+
+  async function loadShipments() {
+    const params = shipmentQueryParams();
+    try {
+      const data = await apiFetch(`/api/shipments?${params.toString()}`);
+      state.shipments = data.shipments || [];
+
+      const courierSel = document.getElementById("filter-courier");
+      const prevCourier = courierSel.value;
+      populateSelect(courierSel, data.couriers || [], true, "All couriers");
+      if ([...courierSel.options].some((o) => o.value === prevCourier)) courierSel.value = prevCourier;
+
+      document.getElementById("shipments-count-summary").textContent =
+        `${data.total} shipment${data.total === 1 ? "" : "s"} matching current filters`;
+
+      const tbody = document.getElementById("shipments-table-body");
+      tbody.innerHTML = "";
+      if (!state.shipments.length) {
+        tbody.appendChild(
+          el("tr", {}, [
+            el("td", { colSpan: 8, className: "empty-state", textContent: "No shipments match these filters." }),
+          ])
+        );
+        return;
+      }
+
+      state.shipments.forEach((s) => {
+        const awbCell = el("th", { scope: "row", className: "awb-mono" }, [
+          document.createTextNode(s.awb + " "),
+        ]);
+        if (s.is_sample) {
+          awbCell.appendChild(el("span", { style: "font-size:0.72rem;color:var(--ink-muted);font-family:var(--font-sans);", textContent: "(Sample)" }));
+        }
+
+        const openBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "View" });
+        openBtn.addEventListener("click", () => openDetailDialog(s.id));
+
+        const actionChildren = [openBtn];
+        if (isOperatorOrAdmin()) {
+          const editBtn = el("button", { type: "button", className: "btn btn-ghost btn-sm", textContent: "Edit" });
+          editBtn.addEventListener("click", () => openShipmentForm(s));
+          actionChildren.push(editBtn);
+        }
+
+        tbody.appendChild(
+          el("tr", {}, [
+            awbCell,
+            el("td", { dataset: { label: "Recipient" }, textContent: s.receiver_name }),
+            el("td", { dataset: { label: "Route" }, textContent: `${s.consignor_city || s.consignor_pincode} → ${s.receiver_city || s.receiver_pincode}` }),
+            el("td", { dataset: { label: "Courier" }, textContent: s.courier_company }),
+            el("td", { dataset: { label: "Booking Date" }, textContent: s.booking_date }),
+            el("td", { dataset: { label: "Status" } }, [statusBadge(s.status)]),
+            el("td", { dataset: { label: "Charge" }, textContent: formatMoney(s.rate) }),
+            el("td", { dataset: { label: "Actions" } }, [
+              el("div", { style: "display:flex;gap:0.4rem;flex-wrap:wrap;" }, actionChildren),
+            ]),
+          ])
+        );
+      });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  document.getElementById("shipments-filter-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    loadShipments();
+  });
+
+  document.getElementById("filter-reset-btn").addEventListener("click", () => {
+    document.getElementById("filter-q").value = "";
+    document.getElementById("filter-status").value = "All";
+    document.getElementById("filter-courier").value = "All";
+    document.getElementById("filter-date-from").value = "";
+    document.getElementById("filter-date-to").value = "";
+    document.getElementById("filter-archived").value = "0";
+    loadShipments();
+  });
+
+  document.getElementById("export-csv-btn").addEventListener("click", () => {
+    const params = shipmentQueryParams();
+    window.location.href = `/api/shipments/export?${params.toString()}`;
+  });
+
+  // ---------- Scan AWB Dialog (Keyboard-Wedge + Manual + Opt-in Camera) ----------
+
+  // ---------- Scan AWB & Rider Quick Status Update ----------
+
+  const scanDialog = document.getElementById("scan-dialog");
+  const scanInput = document.getElementById("scan-awb-input");
+  const scanFeedback = document.getElementById("scan-feedback");
+  const scanCreateOffer = document.getElementById("scan-create-offer");
+  const scanCreateBtn = document.getElementById("scan-create-btn");
+  const scanCameraWrap = document.getElementById("scan-camera-wrap");
+  const scanVideo = document.getElementById("scan-video");
+  const scanCameraStatus = document.getElementById("scan-camera-status");
+  const scanTorchBtn = document.getElementById("scan-torch-btn");
+  const scanResultCard = document.getElementById("scan-result-card");
+  const scanPhotoInput = document.getElementById("scan-photo-input");
+
+  let zxingReaderCache = null;
+  let scanCanvas = null;
+  let scanTorchOn = false;
+
+  function getZxingReader() {
+    if (zxingReaderCache) return zxingReaderCache;
+    if (!window.ZXing || !window.ZXing.MultiFormatReader) return null;
+    try {
+      const hints = new Map();
+      hints.set(window.ZXing.DecodeHintType.TRY_HARDER, true);
+      if (window.ZXing.BarcodeFormat) {
+        hints.set(window.ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+          window.ZXing.BarcodeFormat.CODE_128,
+          window.ZXing.BarcodeFormat.CODE_39,
+          window.ZXing.BarcodeFormat.CODE_93,
+          window.ZXing.BarcodeFormat.ITF,
+          window.ZXing.BarcodeFormat.EAN_13,
+          window.ZXing.BarcodeFormat.EAN_8,
+          window.ZXing.BarcodeFormat.UPC_A,
+          window.ZXing.BarcodeFormat.UPC_E,
+          window.ZXing.BarcodeFormat.CODABAR,
+          window.ZXing.BarcodeFormat.QR_CODE,
+          window.ZXing.BarcodeFormat.DATA_MATRIX,
+          window.ZXing.BarcodeFormat.PDF_417,
+        ]);
+      }
+      const reader = new window.ZXing.MultiFormatReader();
+      reader.setHints(hints);
+      zxingReaderCache = reader;
+      return reader;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function decodeCanvasWithZxing(canvas) {
+    const reader = getZxingReader();
+    if (!reader || !window.ZXing.HTMLCanvasElementLuminanceSource) return null;
+    const src = new window.ZXing.HTMLCanvasElementLuminanceSource(canvas, false);
+    const sources = [src];
+    if (typeof src.invert === "function") sources.push(src.invert());
+    for (const candidate of sources) {
+      try {
+        const bitmap = new window.ZXing.BinaryBitmap(new window.ZXing.HybridBinarizer(candidate));
+        const res = reader.decodeWithState ? reader.decodeWithState(bitmap) : reader.decode(bitmap);
+        if (res && typeof res.getText === "function") return res.getText();
+        if (res && res.text) return res.text;
+      } catch (_err) {
+        // NotFoundException on frame is expected until barcode is aligned
+      } finally {
+        if (typeof reader.reset === "function") reader.reset();
+      }
+    }
+    return null;
+  }
+
+  async function buildNativeDetector() {
+    if (!("BarcodeDetector" in window)) return null;
+    try {
+      const preferred = ["code_128", "code_39", "code_93", "itf", "ean_13", "ean_8", "upc_a", "codabar", "qr_code", "data_matrix"];
+      if (typeof window.BarcodeDetector.getSupportedFormats === "function") {
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        const usable = preferred.filter((f) => supported.includes(f));
+        if (!usable.length) return null;
+        return new window.BarcodeDetector({ formats: usable });
+      }
+      return new window.BarcodeDetector({ formats: ["code_128", "code_39", "ean_13", "qr_code", "codabar"] });
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function playScanBeep() {
+    try {
+      if (navigator.vibrate) navigator.vibrate(45);
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 1180;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      setTimeout(() => {
+        osc.stop();
+        ctx.close().catch(() => {});
+      }, 95);
+    } catch (_e) {
+      // optional audio cue ignored
+    }
+  }
+
+  document.getElementById("open-scan-btn").addEventListener("click", () => {
+    scanInput.value = "";
+    scanFeedback.hidden = true;
+    scanCreateOffer.hidden = true;
+    scanResultCard.hidden = true;
+    scanResultCard.innerHTML = "";
+    openDialog("scan-dialog");
+    scanInput.focus();
+  });
+
+  function renderScanQuickResult(s) {
+    scanResultCard.innerHTML = "";
+    scanResultCard.hidden = false;
+
+    const head = el("div", { className: "scan-result-head" }, [
+      el("div", {}, [
+        el("div", { className: "awb-mono", style: "font-size:1.15rem;font-weight:800;color:var(--falcon-purple);", textContent: s.awb }),
+        el("div", {
+          style: "font-size:0.84rem;color:var(--ink-muted);margin-top:0.15rem;",
+          textContent: `${s.courier_company} · ${s.shipment_mode} · ${s.pieces} pc (${formatWeight(s.actual_weight)})`,
+        }),
+      ]),
+      statusBadge(s.status),
+    ]);
+    scanResultCard.appendChild(head);
+
+    const recipientBox = el("div", { className: "scan-recipient-box" }, [
+      el("div", { style: "font-weight:700;color:var(--ink-primary);", textContent: s.receiver_name || "Recipient" }),
+      el("div", {
+        style: "font-size:0.88rem;color:var(--ink-secondary);margin-top:0.2rem;",
+        textContent: [s.receiver_address, s.receiver_city, s.receiver_pincode].filter(Boolean).join(", ") || "Destination not set",
+      }),
+    ]);
+
+    const metaRow = el("div", { style: "display:flex;gap:0.6rem;flex-wrap:wrap;margin-top:0.55rem;align-items:center;" });
+    if (s.receiver_phone) {
+      metaRow.appendChild(
+        el("a", {
+          href: `tel:${s.receiver_phone}`,
+          className: "btn btn-secondary btn-sm",
+          textContent: `Call ${s.receiver_phone}`,
+        })
+      );
+    }
+    if (s.is_cod) {
+      metaRow.appendChild(
+        el("span", {
+          className: "status-chip status-OutforDelivery",
+          textContent: `COD Collect: ${formatMoney(s.cod_amount)}`,
+        })
+      );
+    } else {
+      metaRow.appendChild(el("span", { className: "status-chip status-Delivered", textContent: "Prepaid" }));
+    }
+    recipientBox.appendChild(metaRow);
+    scanResultCard.appendChild(recipientBox);
+
+    if (isOperatorOrAdmin()) {
+      const locInput = el("input", {
+        type: "text",
+        id: "scan-quick-location",
+        value: s.branch || (state.user && state.user.branch) || "",
+        placeholder: "Current hub / delivery area",
+      });
+      const noteInput = el("input", {
+        type: "text",
+        id: "scan-quick-note",
+        placeholder: "Optional note (e.g. Left with security / Collected COD)",
+      });
+
+      const quickFields = el("div", { className: "form-grid-2", style: "margin-top:0.85rem;" }, [
+        el("div", { className: "field", style: "margin-bottom:0;" }, [
+          el("label", { for: "scan-quick-location", textContent: "Location / hub" }),
+          locInput,
+        ]),
+        el("div", { className: "field", style: "margin-bottom:0;" }, [
+          el("label", { for: "scan-quick-note", textContent: "Delivery note" }),
+          noteInput,
+        ]),
+      ]);
+      scanResultCard.appendChild(quickFields);
+
+      scanResultCard.appendChild(
+        el("div", {
+          style: "margin-top:0.85rem;font-size:0.8rem;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--ink-muted);",
+          textContent: "Tap to update status immediately",
+        })
+      );
+
+      const quickStatuses = (options.statuses || ["Picked Up", "In Transit", "Out for Delivery", "Delivered", "Exception", "RTO"]).filter(
+        (st) => st !== "Booked"
+      );
+      const actionsGrid = el("div", { className: "scan-quick-actions" });
+
+      quickStatuses.forEach((st) => {
+        const isCurrent = s.status === st;
+        const btnClass =
+          st === "Delivered"
+            ? "btn btn-sm scan-status-btn is-delivered"
+            : isCurrent
+            ? "btn btn-primary btn-sm scan-status-btn"
+            : "btn btn-secondary btn-sm scan-status-btn";
+        const btn = el("button", {
+          type: "button",
+          className: btnClass,
+          textContent: isCurrent ? `${st} (Current)` : st,
+        });
+        btn.addEventListener("click", async () => {
+          actionsGrid.querySelectorAll("button").forEach((b) => (b.disabled = true));
+          try {
+            const updated = await apiFetch(`/api/shipments/${s.id}/status`, {
+              method: "POST",
+              json: {
+                status: st,
+                location: locInput.value.trim(),
+                note: noteInput.value.trim(),
+              },
+            });
+            scanFeedback.className = "alert alert-success";
+            scanFeedback.textContent = `${updated.awb} updated to "${updated.status}".`;
+            scanFeedback.hidden = false;
+            renderScanQuickResult(updated);
+            showToast(`${updated.awb} marked ${updated.status}.`, "success");
+            refreshActiveViews();
+          } catch (err) {
+            scanFeedback.className = "alert alert-error";
+            scanFeedback.textContent = err.message;
+            scanFeedback.hidden = false;
+            actionsGrid.querySelectorAll("button").forEach((b) => (b.disabled = false));
+          }
+        });
+        actionsGrid.appendChild(btn);
+      });
+      scanResultCard.appendChild(actionsGrid);
+    }
+
+    const footerRow = el("div", { className: "scan-result-footer" });
+    const nextScanBtn = el("button", {
+      type: "button",
+      className: "btn btn-coral btn-sm",
+      textContent: "Scan next parcel",
+    });
+    nextScanBtn.addEventListener("click", () => {
+      scanInput.value = "";
+      scanFeedback.hidden = true;
+      scanResultCard.hidden = true;
+      scanResultCard.innerHTML = "";
+      document.getElementById("scan-camera-btn").click();
+    });
+
+    const detailsBtn = el("button", {
+      type: "button",
+      className: "btn btn-ghost btn-sm",
+      textContent: "Full details & POD receipt",
+    });
+    detailsBtn.addEventListener("click", () => {
+      stopCamera();
+      closeDialog("scan-dialog");
+      renderDetailDialog(s);
+      openDialog("detail-dialog");
+    });
+
+    footerRow.append(nextScanBtn, detailsBtn);
+    scanResultCard.appendChild(footerRow);
+  }
+
+  async function lookupScannedAwb(rawVal) {
+    const awb = String(rawVal || "").trim().toUpperCase();
+    scanFeedback.hidden = true;
+    scanCreateOffer.hidden = true;
+    scanResultCard.hidden = true;
+    if (!awb) {
+      scanFeedback.className = "alert alert-error";
+      scanFeedback.textContent = "Scan or enter an AWB number.";
+      scanFeedback.hidden = false;
+      scanInput.focus();
+      return;
+    }
+
+    try {
+      const shipment = await apiFetch(`/api/shipments/by-awb/${encodeURIComponent(awb)}`);
+      stopCamera();
+      renderScanQuickResult(shipment);
+    } catch (err) {
+      scanFeedback.className = "alert alert-warning";
+      scanFeedback.textContent = err.message;
+      scanFeedback.hidden = false;
+      if (err.status === 404 && isOperatorOrAdmin()) {
+        scanCreateBtn.textContent = `Create new shipment for ${awb}`;
+        scanCreateBtn.onclick = () => {
+          closeDialog("scan-dialog");
+          openShipmentForm(null, awb);
+        };
+        scanCreateOffer.hidden = false;
+      }
+      scanInput.select();
+    }
+  }
+
+  document.getElementById("scan-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    lookupScannedAwb(scanInput.value);
+  });
+
+  function stopCamera() {
+    if (state.cameraTimer) {
+      clearInterval(state.cameraTimer);
+      state.cameraTimer = null;
+    }
+    if (state.cameraStream) {
+      state.cameraStream.getTracks().forEach((t) => t.stop());
+      state.cameraStream = null;
+    }
+    scanTorchOn = false;
+    if (scanTorchBtn) {
+      scanTorchBtn.hidden = true;
+      scanTorchBtn.textContent = "Flashlight";
+    }
+    scanVideo.srcObject = null;
+    scanCameraWrap.hidden = true;
+  }
+
+  document.getElementById("scan-stop-camera-btn").addEventListener("click", stopCamera);
+
+  if (scanTorchBtn) {
+    scanTorchBtn.addEventListener("click", async () => {
+      if (!state.cameraStream) return;
+      const track = state.cameraStream.getVideoTracks()[0];
+      if (!track || typeof track.applyConstraints !== "function") return;
+      try {
+        scanTorchOn = !scanTorchOn;
+        await track.applyConstraints({ advanced: [{ torch: scanTorchOn }] });
+        scanTorchBtn.textContent = scanTorchOn ? "Flashlight On" : "Flashlight";
+      } catch (_e) {
+        scanTorchOn = false;
+      }
+    });
+  }
+
+  document.getElementById("scan-photo-btn").addEventListener("click", () => {
+    scanPhotoInput.value = "";
+    scanPhotoInput.click();
+  });
+
+  scanPhotoInput.addEventListener("change", () => {
+    const file = scanPhotoInput.files && scanPhotoInput.files[0];
+    if (!file) return;
+    scanFeedback.hidden = true;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const img = new Image();
+      img.onload = async () => {
+        if (!scanCanvas) scanCanvas = document.createElement("canvas");
+        const maxSide = 1280;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        scanCanvas.width = Math.max(1, Math.round(img.width * scale));
+        scanCanvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = scanCanvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, scanCanvas.width, scanCanvas.height);
+
+        let decoded = null;
+        const nativeDet = await buildNativeDetector();
+        if (nativeDet) {
+          try {
+            const res = await nativeDet.detect(scanCanvas);
+            if (res && res[0] && res[0].rawValue) decoded = res[0].rawValue;
+          } catch (_e) {
+            // fallback to ZXing
+          }
+        }
+        if (!decoded) {
+          decoded = decodeCanvasWithZxing(scanCanvas);
+        }
+        // Retry 90deg rotated if vertical barcode photo
+        if (!decoded && scanCanvas.width !== scanCanvas.height) {
+          const rotCanvas = document.createElement("canvas");
+          rotCanvas.width = scanCanvas.height;
+          rotCanvas.height = scanCanvas.width;
+          const rctx = rotCanvas.getContext("2d", { willReadFrequently: true });
+          rctx.translate(rotCanvas.width / 2, rotCanvas.height / 2);
+          rctx.rotate(Math.PI / 2);
+          rctx.drawImage(scanCanvas, -scanCanvas.width / 2, -scanCanvas.height / 2);
+          decoded = decodeCanvasWithZxing(rotCanvas);
+        }
+
+        if (decoded) {
+          const val = String(decoded).trim().toUpperCase();
+          playScanBeep();
+          scanInput.value = val;
+          lookupScannedAwb(val);
+        } else {
+          scanFeedback.className = "alert alert-warning";
+          scanFeedback.textContent = "Could not detect an AWB barcode in that photo. Try a closer, well-lit angle or enter AWB manually.";
+          scanFeedback.hidden = false;
+        }
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById("scan-camera-btn").addEventListener("click", async () => {
+    scanFeedback.hidden = true;
+    scanCreateOffer.hidden = true;
+    stopCamera();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      scanFeedback.className = "alert alert-warning";
+      scanFeedback.textContent = window.isSecureContext === false
+        ? "Live video camera requires HTTPS on mobile browsers. Tap 'Snap barcode photo' above or enter AWB manually."
+        : "Live video camera is unavailable here. Tap 'Snap barcode photo', use a USB scanner, or type the AWB.";
+      scanFeedback.hidden = false;
+      return;
+    }
+
+    const nativeDetector = await buildNativeDetector();
+    const hasZxing = Boolean(getZxingReader());
+    if (!nativeDetector && !hasZxing) {
+      scanFeedback.className = "alert alert-warning";
+      scanFeedback.textContent = "Barcode decoder library could not initialize. Use 'Snap barcode photo' or enter the AWB manually.";
+      scanFeedback.hidden = false;
+      return;
+    }
+
+    try {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+      } catch (_constraintErr) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+
+      state.cameraStream = stream;
+      scanVideo.srcObject = stream;
+      await scanVideo.play();
+      scanCameraWrap.hidden = false;
+      scanCameraStatus.textContent = "Camera active — align AWB barcode inside frame";
+
+      const track = stream.getVideoTracks()[0];
+      if (track && typeof track.getCapabilities === "function") {
+        const caps = track.getCapabilities();
+        if (caps && caps.torch) scanTorchBtn.hidden = false;
+      }
+
+      if (!scanCanvas) scanCanvas = document.createElement("canvas");
+      let scanningFrame = false;
+
+      state.cameraTimer = setInterval(async () => {
+        if (scanningFrame || !state.cameraStream || scanVideo.readyState < 2 || !scanVideo.videoWidth) return;
+        scanningFrame = true;
+        try {
+          let detectedText = null;
+          if (nativeDetector) {
+            try {
+              const codes = await nativeDetector.detect(scanVideo);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                detectedText = codes[0].rawValue;
+              }
+            } catch (_e) {
+              // fallback to ZXing on this frame
+            }
+          }
+          if (!detectedText && hasZxing) {
+            const targetW = Math.min(960, scanVideo.videoWidth);
+            const targetH = Math.round((scanVideo.videoHeight / scanVideo.videoWidth) * targetW);
+            scanCanvas.width = targetW;
+            scanCanvas.height = targetH;
+            const ctx = scanCanvas.getContext("2d", { willReadFrequently: true });
+            ctx.drawImage(scanVideo, 0, 0, targetW, targetH);
+            detectedText = decodeCanvasWithZxing(scanCanvas);
+          }
+          if (detectedText) {
+            const val = String(detectedText).trim().toUpperCase();
+            playScanBeep();
+            scanInput.value = val;
+            stopCamera();
+            lookupScannedAwb(val);
+          }
+        } finally {
+          scanningFrame = false;
+        }
+      }, 220);
+    } catch (_err) {
+      stopCamera();
+      scanFeedback.className = "alert alert-warning";
+      scanFeedback.textContent = "Camera permission was denied or no camera was detected. Tap 'Snap barcode photo' or type the AWB manually.";
+      scanFeedback.hidden = false;
+    }
+  });
+
+  // ---------- Shipment Detail Dialog & Receipt / Status ----------
+
+  async function openDetailDialog(shipmentId) {
+    try {
+      const s = await apiFetch(`/api/shipments/${shipmentId}`);
+      renderDetailDialog(s);
+      openDialog("detail-dialog");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderDetailDialog(s) {
+    state.activeDetailShipment = s;
+    document.getElementById("detail-dialog-title").textContent = s.awb;
+    document.getElementById("detail-subtitle").textContent =
+      `${s.courier_company} · ${s.shipment_mode} · ${s.service_type} · Booked ${s.booking_date}`;
+
+    const summary = document.getElementById("detail-summary");
+    summary.innerHTML = "";
+
+    const headerRow = el("div", { style: "display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center;" }, [
+      statusBadge(s.status),
+      el("span", { className: "field-hint", textContent: `Branch: ${s.branch} · Type: ${s.booking_type} (${s.shipment_type})` }),
+    ]);
+    if (s.archived_at) {
+      headerRow.appendChild(el("span", { className: "status-chip status-RTO", textContent: "Archived" }));
+    }
+    summary.appendChild(headerRow);
+
+    const grid = el("div", { className: "form-grid-2" }, [
+      el("div", { className: "panel", style: "background:var(--bg-surface);" }, [
+        el("strong", { textContent: "Sender (Consignor)" }),
+        el("p", { style: "margin:0.35rem 0 0;font-size:0.92rem;", textContent: s.consignor_name }),
+        el("p", {
+          style: "margin:0.2rem 0 0;font-size:0.86rem;color:var(--ink-secondary);",
+          textContent: [s.consignor_address, s.consignor_city, s.consignor_state, s.consignor_pincode, s.consignor_country]
+            .filter(Boolean)
+            .join(", "),
+        }),
+        el("p", {
+          style: "margin:0.25rem 0 0;font-size:0.85rem;color:var(--ink-muted);",
+          textContent: [s.consignor_phone, s.consignor_email].filter(Boolean).join(" · ") || "No contact details",
+        }),
+      ]),
+      el("div", { className: "panel", style: "background:var(--bg-surface);" }, [
+        el("strong", { textContent: "Recipient (Consignee)" }),
+        el("p", { style: "margin:0.35rem 0 0;font-size:0.92rem;", textContent: s.receiver_name }),
+        el("p", {
+          style: "margin:0.2rem 0 0;font-size:0.86rem;color:var(--ink-secondary);",
+          textContent: [s.receiver_address, s.receiver_city, s.receiver_state, s.receiver_pincode, s.receiver_country]
+            .filter(Boolean)
+            .join(", "),
+        }),
+        el("p", {
+          style: "margin:0.25rem 0 0;font-size:0.85rem;color:var(--ink-muted);",
+          textContent: [s.receiver_phone, s.receiver_email].filter(Boolean).join(" · ") || "No contact details",
+        }),
+      ]),
+    ]);
+    summary.appendChild(grid);
+
+    summary.appendChild(
+      el("div", { className: "track-meta-grid" }, [
+        el("div", {}, [el("span", { className: "meta-label", textContent: "Pieces & Weight" }), el("span", { className: "meta-value", textContent: `${s.pieces} pc(s) · ${s.actual_weight} kg` })]),
+        el("div", {}, [el("span", { className: "meta-label", textContent: "Charge" }), el("span", { className: "meta-value", textContent: formatMoney(s.rate) })]),
+        el("div", {}, [el("span", { className: "meta-label", textContent: "COD" }), el("span", { className: "meta-value", textContent: s.is_cod ? formatMoney(s.cod_amount) : "No" })]),
+        el("div", {}, [el("span", { className: "meta-label", textContent: "Delivery Date" }), el("span", { className: "meta-value", textContent: s.delivery_date || "Pending" })]),
+      ])
+    );
+
+    if (s.internal_note) {
+      summary.appendChild(el("div", { className: "alert alert-info", textContent: `Internal note: ${s.internal_note}` }));
+    }
+
+    // Status update controls
+    const canWrite = isOperatorOrAdmin();
+    document.getElementById("status-update-form").hidden = !canWrite;
+    document.getElementById("detail-new-status").value = s.status;
+    document.getElementById("detail-status-location").value = s.branch || "";
+    document.getElementById("detail-status-note").value = "";
+
+    // Timeline
+    const tl = document.getElementById("detail-timeline");
+    tl.innerHTML = "";
+    const events = s.events || [];
+    if (window.renderFalconJourney) {
+      window.renderFalconJourney(document.getElementById("detail-journey"), s.status, events);
+    }
+    events.forEach((ev, idx) => {
+      const li = el("li", { className: "timeline-item" + (idx === events.length - 1 ? " is-latest" : "") }, [
+        el("span", { className: "timeline-dot", "aria-hidden": "true" }),
+        el("div", { className: "timeline-head" }, [
+          el("span", { className: "timeline-status", textContent: ev.status }),
+          el("span", { className: "timeline-time", textContent: formatTimestamp(ev.event_at) }),
+        ]),
+        el("p", {
+          className: "timeline-detail",
+          textContent: [ev.location, ev.note].filter(Boolean).join(" — "),
+        }),
+      ]);
+      tl.appendChild(li);
+    });
+
+    // Receipt area
+    renderDetailReceiptArea(s, canWrite);
+
+    // Footer buttons
+    document.getElementById("detail-public-link").href = `/track?awb=${encodeURIComponent(s.awb)}`;
+    const editBtn = document.getElementById("detail-edit-btn");
+    const archBtn = document.getElementById("detail-archive-btn");
+    editBtn.hidden = !canWrite;
+    archBtn.hidden = !canWrite;
+    archBtn.textContent = s.archived_at ? "Restore shipment" : "Archive";
+  }
+
+  function renderDetailReceiptArea(s, canWrite) {
+    const area = document.getElementById("detail-receipt-area");
+    area.innerHTML = "";
+
+    if (s.has_receipt && s.receipt_url) {
+      const card = el("div", { className: "panel", style: "background:var(--bg-surface);" });
+      card.appendChild(
+        el("p", {
+          style: "margin:0 0 0.65rem;font-weight:600;",
+          textContent: `Attached file: ${s.receipt_original_name || "receipt"}`,
+        })
+      );
+      if (s.receipt_is_image) {
+        card.appendChild(
+          el("img", {
+            src: `${s.receipt_url}?t=${Date.now()}`,
+            alt: `Receipt for ${s.awb}`,
+            className: "receipt-preview-img",
+          })
+        );
+      }
+      const btnRow = el("div", { style: "display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;" }, [
+        el("a", {
+          href: s.receipt_url,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          className: "btn btn-primary btn-sm",
+          textContent: "View receipt",
+        }),
+      ]);
+      if (canWrite) {
+        const removeBtn = el("button", { type: "button", className: "btn btn-danger btn-sm", textContent: "Remove receipt" });
+        removeBtn.addEventListener("click", () => {
+          confirmAction(
+            "Remove Receipt",
+            `Remove the customer-visible receipt from ${s.awb}?`,
+            async () => {
+              const updated = await apiFetch(`/api/shipments/${s.id}/receipt`, { method: "DELETE" });
+              updated.events = s.events;
+              renderDetailDialog(updated);
+              showToast("Receipt removed.", "success");
+            }
+          );
+        });
+        btnRow.appendChild(removeBtn);
+      }
+      card.appendChild(btnRow);
+      area.appendChild(card);
+    } else {
+      area.appendChild(el("p", { className: "field-hint", textContent: "No receipt is currently attached to this shipment." }));
+    }
+
+    if (canWrite) {
+      const uploadForm = el("form", { style: "margin-top:0.85rem;display:flex;gap:0.65rem;flex-wrap:wrap;align-items:center;" });
+      const fileIn = el("input", {
+        type: "file",
+        accept: ".pdf,.png,.jpg,.jpeg,.webp",
+        "aria-label": s.has_receipt ? "Replace receipt file" : "Upload receipt file",
+        style: "max-width:340px;",
+      });
+      const upBtn = el("button", {
+        type: "submit",
+        className: "btn btn-secondary btn-sm",
+        textContent: s.has_receipt ? "Replace receipt" : "Upload receipt",
+      });
+      uploadForm.append(fileIn, upBtn);
+      uploadForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!fileIn.files || !fileIn.files[0]) {
+          showToast("Choose a PNG, JPG, WEBP, or PDF file first.", "error");
+          return;
+        }
+        const fd = new FormData();
+        fd.append("receipt", fileIn.files[0]);
+        upBtn.disabled = true;
+        try {
+          const updated = await apiFetch(`/api/shipments/${s.id}/receipt`, { method: "POST", body: fd });
+          updated.events = s.events;
+          renderDetailDialog(updated);
+          showToast("Receipt uploaded.", "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        } finally {
+          upBtn.disabled = false;
+        }
+      });
+      area.appendChild(uploadForm);
+    }
+  }
+
+  document.getElementById("status-update-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const s = state.activeDetailShipment;
+    if (!s) return;
+    const btn = document.getElementById("detail-status-submit");
+    btn.disabled = true;
+    try {
+      const updated = await apiFetch(`/api/shipments/${s.id}/status`, {
+        method: "POST",
+        json: {
+          status: document.getElementById("detail-new-status").value,
+          location: document.getElementById("detail-status-location").value.trim(),
+          note: document.getElementById("detail-status-note").value.trim(),
+        },
+      });
+      renderDetailDialog(updated);
+      showToast(`Status updated to ${updated.status}.`, "success");
+      refreshActiveViews();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("detail-edit-btn").addEventListener("click", () => {
+    if (!state.activeDetailShipment) return;
+    const s = state.activeDetailShipment;
+    closeDialog("detail-dialog");
+    openShipmentForm(s);
+  });
+
+  document.getElementById("detail-archive-btn").addEventListener("click", () => {
+    const s = state.activeDetailShipment;
+    if (!s) return;
+    const isArchived = Boolean(s.archived_at);
+    confirmAction(
+      isArchived ? "Restore Shipment" : "Archive Shipment",
+      isArchived
+        ? `Restore ${s.awb} back to active shipments?`
+        : `Archive ${s.awb}? Archived shipments are hidden from public tracking and default lists.`,
+      async () => {
+        await apiFetch(`/api/shipments/${s.id}/${isArchived ? "restore" : "archive"}`, { method: "POST" });
+        closeDialog("detail-dialog");
+        showToast(isArchived ? "Shipment restored." : "Shipment archived.", "success");
+        refreshActiveViews();
+      }
+    );
+  });
+
+  // ---------- Create / Edit Shipment Form ----------
+
+  const shipmentForm = document.getElementById("shipment-form");
+  const sfBookingType = document.getElementById("sf-booking-type");
+  const sfIsCod = document.getElementById("sf-is-cod");
+  const sfCodWrap = document.getElementById("sf-cod-amount-wrap");
+  const sfReceipt = document.getElementById("sf-receipt");
+  const sfAdvToggle = document.getElementById("sf-advanced-toggle");
+  const sfAdvSection = document.getElementById("sf-advanced-section");
+
+  function syncBookingTypeAndCodUI() {
+    const isQuote = sfBookingType.value === "Credit with quotation";
+    const rateLabel = document.getElementById("sf-rate-label");
+    rateLabel.textContent = isQuote ? "Shipment charge (₹, optional for quotation)" : "Shipment charge (₹) *";
+    sfCodWrap.hidden = !sfIsCod.checked;
+  }
+
+  sfBookingType.addEventListener("change", syncBookingTypeAndCodUI);
+  sfIsCod.addEventListener("change", syncBookingTypeAndCodUI);
+
+  sfAdvToggle.addEventListener("click", () => {
+    const expanded = sfAdvToggle.getAttribute("aria-expanded") === "true";
+    sfAdvToggle.setAttribute("aria-expanded", String(!expanded));
+    sfAdvSection.hidden = expanded;
+    sfAdvToggle.textContent = expanded ? "Show advanced fields" : "Hide advanced fields";
+  });
+
+  sfReceipt.addEventListener("change", () => {
+    const file = sfReceipt.files && sfReceipt.files[0];
+    document.getElementById("sf-receipt-selected").textContent = file ? `Selected: ${file.name}` : "";
+  });
+
+  document.getElementById("sf-gen-awb").addEventListener("click", () => {
+    const stamp = Date.now().toString().slice(-6);
+    const rand = Math.floor(100 + Math.random() * 900);
+    document.getElementById("sf-awb").value = `FLC-${stamp}${rand}`;
+  });
+
+  document.getElementById("sf-pickup-preset").addEventListener("change", (e) => {
+    const id = Number(e.target.value);
+    const addr = state.pickupAddresses.find((a) => a.id === id);
+    if (!addr) return;
+    document.getElementById("sf-consignor-city").value = addr.city;
+    document.getElementById("sf-consignor-state").value = addr.state;
+    document.getElementById("sf-consignor-country").value = addr.country;
+    document.getElementById("sf-consignor-pincode").value = addr.pincode;
+    document.getElementById("sf-consignor-address").value = addr.address;
+  });
+
+  function clearShipmentFormErrors() {
+    document.getElementById("shipment-form-error").hidden = true;
+    shipmentForm.querySelectorAll("[aria-invalid]").forEach((i) => i.removeAttribute("aria-invalid"));
+    shipmentForm.querySelectorAll("[data-error-for]").forEach((span) => {
+      span.hidden = true;
+      span.textContent = "";
+    });
+  }
+
+  function showShipmentFormFieldErrors(fields) {
+    let firstInput = null;
+    Object.entries(fields || {}).forEach(([field, msg]) => {
+      const input = shipmentForm.querySelector(`[name="${field}"]`);
+      if (input) {
+        input.setAttribute("aria-invalid", "true");
+        if (!firstInput) firstInput = input;
+      }
+      const errSpan = shipmentForm.querySelector(`[data-error-for="${field}"]`);
+      if (errSpan) {
+        errSpan.textContent = msg;
+        errSpan.hidden = false;
+      }
+    });
+    if (firstInput) firstInput.focus();
+  }
+
+  function openShipmentForm(existing = null, prefillAwb = "") {
+    clearShipmentFormErrors();
+    shipmentForm.reset();
+    state.editingShipmentId = existing ? existing.id : null;
+    document.getElementById("shipment-form-title").textContent = existing ? `Edit ${existing.awb}` : "Create Shipment";
+    document.getElementById("sf-receipt-selected").textContent = "";
+
+    // Populate saved pickup presets
+    const presetSel = document.getElementById("sf-pickup-preset");
+    presetSel.innerHTML = "";
+    presetSel.appendChild(el("option", { value: "", textContent: "Choose saved pickup address (optional)" }));
+    state.pickupAddresses.forEach((a) => {
+      presetSel.appendChild(el("option", { value: a.id, textContent: `${a.alias} — ${a.city} (${a.pincode})` }));
+    });
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const defs = state.settings || {};
+
+    document.getElementById("sf-awb").value = existing ? existing.awb : prefillAwb;
+    document.getElementById("sf-booking-date").value = existing ? existing.booking_date : todayIso;
+    document.getElementById("sf-booking-type").value = existing ? existing.booking_type : "Cash";
+    document.getElementById("sf-shipment-type").value = existing ? existing.shipment_type : "Domestic";
+    document.getElementById("sf-courier").value = existing ? existing.courier_company : "Falcon";
+    document.getElementById("sf-mode").value = existing ? existing.shipment_mode : defs.default_mode || "Air";
+    document.getElementById("sf-content-type").value = existing ? existing.content_type : "NDOX";
+    document.getElementById("sf-service-type").value = existing ? existing.service_type : defs.default_service || "Fasttrack";
+    document.getElementById("sf-status").value = existing ? existing.status : "Booked";
+    document.getElementById("sf-delivery-date").value = existing ? existing.delivery_date || "" : "";
+    document.getElementById("sf-branch").value = existing ? existing.branch : defs.default_branch || "Pune";
+
+    document.getElementById("sf-consignor-name").value = existing ? existing.consignor_name : "";
+    document.getElementById("sf-consignor-phone").value = existing ? existing.consignor_phone : "";
+    document.getElementById("sf-consignor-email").value = existing ? existing.consignor_email : "";
+    document.getElementById("sf-consignor-city").value = existing ? existing.consignor_city : "";
+    document.getElementById("sf-consignor-pincode").value = existing ? existing.consignor_pincode : "";
+    document.getElementById("sf-consignor-state").value = existing ? existing.consignor_state : "";
+    document.getElementById("sf-consignor-country").value = existing ? existing.consignor_country : "India";
+    document.getElementById("sf-consignor-address").value = existing ? existing.consignor_address : "";
+
+    document.getElementById("sf-receiver-name").value = existing ? existing.receiver_name : "";
+    document.getElementById("sf-receiver-phone").value = existing ? existing.receiver_phone : "";
+    document.getElementById("sf-receiver-email").value = existing ? existing.receiver_email : "";
+    document.getElementById("sf-receiver-city").value = existing ? existing.receiver_city : "";
+    document.getElementById("sf-receiver-pincode").value = existing ? existing.receiver_pincode : "";
+    document.getElementById("sf-receiver-state").value = existing ? existing.receiver_state : "";
+    document.getElementById("sf-receiver-country").value = existing ? existing.receiver_country : "India";
+    document.getElementById("sf-receiver-address").value = existing ? existing.receiver_address : "";
+
+    document.getElementById("sf-pieces").value = existing ? existing.pieces : 1;
+    document.getElementById("sf-weight").value = existing ? existing.actual_weight : "";
+    document.getElementById("sf-rate").value = existing && existing.rate !== null ? existing.rate : "";
+    document.getElementById("sf-is-cod").checked = existing ? Boolean(existing.is_cod) : false;
+    document.getElementById("sf-cod-amount").value = existing && existing.cod_amount ? existing.cod_amount : "";
+    document.getElementById("sf-internal-note").value = existing ? existing.internal_note : "";
+
+    // Advanced
+    document.getElementById("sf-product-name").value = existing ? existing.product_name : "";
+    document.getElementById("sf-risk-cover").value = existing ? existing.risk_cover_type : "Company";
+    document.getElementById("sf-invoice-val").value = existing && existing.invoice_val !== null ? existing.invoice_val : "";
+    document.getElementById("sf-length").value = existing && existing.length !== null ? existing.length : "";
+    document.getElementById("sf-width").value = existing && existing.width !== null ? existing.width : "";
+    document.getElementById("sf-height").value = existing && existing.height !== null ? existing.height : "";
+    document.getElementById("sf-other-charges").value = existing ? existing.other_charges : 0;
+    document.getElementById("sf-invoice-no").value = existing ? existing.invoice_no : "";
+    document.getElementById("sf-eway-bill").value = existing ? existing.eway_bill_no : "";
+    document.getElementById("sf-fuel-charge").checked = existing ? Boolean(existing.is_fuel_charge_applied) : false;
+
+    const existingReceiptBox = document.getElementById("sf-existing-receipt");
+    existingReceiptBox.innerHTML = "";
+    if (existing && existing.has_receipt && existing.receipt_url) {
+      existingReceiptBox.hidden = false;
+      existingReceiptBox.appendChild(
+        el("span", {
+          className: "field-hint",
+          textContent: `Current receipt: ${existing.receipt_original_name || "attached"} — `,
+        })
+      );
+      existingReceiptBox.appendChild(
+        el("a", { href: existing.receipt_url, target: "_blank", rel: "noopener noreferrer", textContent: "View current file" })
+      );
+    } else {
+      existingReceiptBox.hidden = true;
+    }
+
+    sfAdvSection.hidden = true;
+    sfAdvToggle.setAttribute("aria-expanded", "false");
+    sfAdvToggle.textContent = "Show advanced fields";
+    syncBookingTypeAndCodUI();
+    openDialog("shipment-form-dialog");
+  }
+
+  ["topbar-create-btn", "overview-create-btn", "shipments-create-btn"].forEach((id) => {
+    document.getElementById(id).addEventListener("click", () => openShipmentForm(null));
+  });
+
+  shipmentForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearShipmentFormErrors();
+    const submitBtn = document.getElementById("shipment-form-submit");
+    submitBtn.disabled = true;
+
+    const fd = new FormData(shipmentForm);
+    fd.set("is_cod", sfIsCod.checked ? "1" : "0");
+    fd.set("is_fuel_charge_applied", document.getElementById("sf-fuel-charge").checked ? "1" : "0");
+    if (!sfReceipt.files || !sfReceipt.files[0]) {
+      fd.delete("receipt");
+    }
+
+    const url = state.editingShipmentId ? `/api/shipments/${state.editingShipmentId}` : "/api/shipments";
+    const method = state.editingShipmentId ? "PUT" : "POST";
+
+    try {
+      const saved = await apiFetch(url, { method, body: fd });
+      closeDialog("shipment-form-dialog");
+      showToast(state.editingShipmentId ? `Updated ${saved.awb}.` : `Created ${saved.awb}.`, "success");
+      refreshActiveViews();
+    } catch (err) {
+      const formErr = document.getElementById("shipment-form-error");
+      formErr.textContent = err.message;
+      formErr.hidden = false;
+      showShipmentFormFieldErrors(err.fields);
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  // ---------- Bulk Excel Upload ----------
+
+  const bulkDropzone = document.getElementById("bulk-dropzone");
+  const bulkFileInput = document.getElementById("bulk-file-input");
+  const bulkFileName = document.getElementById("bulk-file-name");
+  const bulkPreviewBtn = document.getElementById("bulk-preview-btn");
+  const bulkCommitBtn = document.getElementById("bulk-commit-btn");
+  const bulkError = document.getElementById("bulk-error");
+  const bulkSummary = document.getElementById("bulk-summary");
+  const bulkPreviewWrap = document.getElementById("bulk-preview-wrap");
+  const bulkPreviewBody = document.getElementById("bulk-preview-body");
+  const bulkSelectAll = document.getElementById("bulk-select-all");
+
+  function setBulkFile(file) {
+    state.bulkFile = file || null;
+    bulkFileName.textContent = file ? `Selected: ${file.name}` : "No file selected yet";
+    bulkPreviewBtn.disabled = !file;
+    bulkError.hidden = true;
+    bulkSummary.hidden = true;
+    bulkPreviewWrap.hidden = true;
+    bulkCommitBtn.disabled = true;
+    state.bulkPreviewRows = [];
+  }
+
+  document.getElementById("open-bulk-btn").addEventListener("click", () => {
+    bulkFileInput.value = "";
+    setBulkFile(null);
+    openDialog("bulk-dialog");
+  });
+
+  bulkDropzone.addEventListener("click", () => bulkFileInput.click());
+  bulkDropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      bulkFileInput.click();
+    }
+  });
+  bulkDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    bulkDropzone.classList.add("is-dragover");
+  });
+  bulkDropzone.addEventListener("dragleave", () => bulkDropzone.classList.remove("is-dragover"));
+  bulkDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    bulkDropzone.classList.remove("is-dragover");
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      setBulkFile(e.dataTransfer.files[0]);
+    }
+  });
+  bulkFileInput.addEventListener("change", () => setBulkFile(bulkFileInput.files && bulkFileInput.files[0]));
+
+  bulkPreviewBtn.addEventListener("click", async () => {
+    if (!state.bulkFile) return;
+    bulkError.hidden = true;
+    bulkSummary.hidden = true;
+    bulkPreviewBtn.disabled = true;
+    const fd = new FormData();
+    fd.append("file", state.bulkFile);
+
+    try {
+      const res = await apiFetch("/api/shipments/import/preview", { method: "POST", body: fd });
+      state.bulkPreviewRows = res.rows || [];
+      bulkSummary.textContent =
+        `Sheet "${res.sheet_name}": ${res.total_rows} row(s) scanned — ` +
+        `${res.valid_rows} valid, ${res.invalid_rows} with errors.`;
+      bulkSummary.hidden = false;
+
+      bulkPreviewBody.innerHTML = "";
+      state.bulkPreviewRows.forEach((row, idx) => {
+        const cb = el("input", {
+          type: "checkbox",
+          className: "bulk-row-cb",
+          "aria-label": `Select row ${row.row_number} (${row.awb || "missing AWB"})`,
+        });
+        cb.dataset.index = String(idx);
+        cb.disabled = !row.valid;
+        cb.checked = Boolean(row.valid);
+        cb.addEventListener("change", updateBulkCommitState);
+
+        const valCell = el("td");
+        if (row.valid) {
+          valCell.appendChild(el("span", { className: "status-chip status-Delivered", textContent: "Valid" }));
+        } else {
+          valCell.appendChild(el("span", { className: "status-chip status-Exception", textContent: "Invalid" }));
+          valCell.appendChild(
+            el("div", {
+              style: "margin-top:0.3rem;font-size:0.8rem;color:var(--status-danger-fg);",
+              textContent: (row.errors || []).join(" · "),
+            })
+          );
+        }
+
+        bulkPreviewBody.appendChild(
+          el("tr", {}, [
+            el("td", {}, [cb]),
+            el("td", { textContent: String(row.row_number) }),
+            el("td", {
+              className: "awb-mono",
+              textContent: row.awb ? `${row.awb}${row.awb_autogenerated ? " (auto)" : ""}` : "—",
+            }),
+            el("td", { textContent: row.consignor_name || "—" }),
+            el("td", { textContent: row.receiver_name || "—" }),
+            el("td", { textContent: row.courier_company || "—" }),
+            el("td", { textContent: formatMoney(row.rate) }),
+            valCell,
+          ])
+        );
+      });
+
+      bulkSelectAll.checked = res.valid_rows > 0;
+      bulkPreviewWrap.hidden = false;
+      updateBulkCommitState();
+    } catch (err) {
+      bulkError.textContent = err.message;
+      bulkError.hidden = false;
+    } finally {
+      bulkPreviewBtn.disabled = false;
+    }
+  });
+
+  function updateBulkCommitState() {
+    const checked = document.querySelectorAll(".bulk-row-cb:checked").length;
+    bulkCommitBtn.disabled = checked === 0;
+    bulkCommitBtn.textContent = checked > 0 ? `Import ${checked} selected row${checked === 1 ? "" : "s"}` : "Import selected valid rows";
+  }
+
+  bulkSelectAll.addEventListener("change", () => {
+    document.querySelectorAll(".bulk-row-cb:not(:disabled)").forEach((cb) => {
+      cb.checked = bulkSelectAll.checked;
+    });
+    updateBulkCommitState();
+  });
+
+  bulkCommitBtn.addEventListener("click", async () => {
+    const selected = [];
+    document.querySelectorAll(".bulk-row-cb:checked").forEach((cb) => {
+      const idx = Number(cb.dataset.index);
+      const row = state.bulkPreviewRows[idx];
+      if (row && row.valid) selected.push(row);
+    });
+    if (!selected.length) return;
+    bulkCommitBtn.disabled = true;
+    bulkError.hidden = true;
+    try {
+      const res = await apiFetch("/api/shipments/import/commit", {
+        method: "POST",
+        json: { rows: selected },
+      });
+      closeDialog("bulk-dialog");
+      showToast(`Imported ${res.imported_count} shipment(s).`, "success");
+      refreshActiveViews();
+    } catch (err) {
+      bulkError.textContent = err.message;
+      bulkError.hidden = false;
+      bulkCommitBtn.disabled = false;
+    }
+  });
+
+  // ---------- Users & Team ----------
+
+  const usersShowArchived = document.getElementById("users-show-archived");
+  const userForm = document.getElementById("user-form");
+
+  async function loadUsers() {
+    const banner = document.getElementById("users-permission-banner");
+    const wrap = document.getElementById("users-table-wrap");
+    const addBtn = document.getElementById("add-user-btn");
+    if (!isAdmin()) {
+      banner.hidden = false;
+      wrap.hidden = true;
+      addBtn.hidden = true;
+      return;
+    }
+    banner.hidden = true;
+    wrap.hidden = false;
+    addBtn.hidden = false;
+
+    try {
+      const inc = usersShowArchived.checked ? "1" : "0";
+      const data = await apiFetch(`/api/users?include_deleted=${inc}`);
+      const tbody = document.getElementById("users-table-body");
+      tbody.innerHTML = "";
+      (data.users || []).forEach((u) => {
+        const isArchived = Boolean(u.deleted_at);
+        const statusChip = isArchived
+          ? el("span", { className: "status-chip status-RTO", textContent: "Archived" })
+          : u.is_active
+          ? el("span", { className: "status-chip status-Delivered", textContent: "Active" })
+          : el("span", { className: "status-chip status-Exception", textContent: "Inactive" });
+
+        const btns = [];
+        if (!isArchived) {
+          const editBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "Edit" });
+          editBtn.addEventListener("click", () => openUserForm(u));
+          btns.push(editBtn);
+
+          if (u.id !== state.user.id) {
+            const archBtn = el("button", { type: "button", className: "btn btn-danger btn-sm", textContent: "Remove access" });
+            archBtn.addEventListener("click", () => {
+              confirmAction(
+                "Remove Team Access",
+                `Archive ${u.name} (${u.email})? They will no longer be able to sign in, and you can restore them later.`,
+                async () => {
+                  await apiFetch(`/api/users/${u.id}`, { method: "DELETE" });
+                  showToast(`Archived ${u.name}.`, "success");
+                  loadUsers();
+                }
+              );
+            });
+            btns.push(archBtn);
+          }
+        } else {
+          const restBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "Restore" });
+          restBtn.addEventListener("click", async () => {
+            try {
+              await apiFetch(`/api/users/${u.id}/restore`, { method: "POST" });
+              showToast(`Restored ${u.name}.`, "success");
+              loadUsers();
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
+          btns.push(restBtn);
+        }
+
+        tbody.appendChild(
+          el("tr", {}, [
+            el("th", { scope: "row", textContent: u.name }),
+            el("td", { dataset: { label: "Email" }, textContent: u.email }),
+            el("td", { dataset: { label: "Phone" }, textContent: u.phone || "—" }),
+            el("td", { dataset: { label: "Branch" }, textContent: u.branch }),
+            el("td", { dataset: { label: "Role" }, textContent: u.role }),
+            el("td", { dataset: { label: "Status" } }, [statusChip]),
+            el("td", { dataset: { label: "Actions" } }, [
+              el("div", { style: "display:flex;gap:0.4rem;flex-wrap:wrap;" }, btns),
+            ]),
+          ])
+        );
+      });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  usersShowArchived.addEventListener("change", loadUsers);
+
+  function openUserForm(existing = null) {
+    state.editingUserId = existing ? existing.id : null;
+    document.getElementById("user-form-error").hidden = true;
+    document.getElementById("user-dialog-title").textContent = existing ? `Edit ${existing.name}` : "Add Team Member";
+    document.getElementById("uf-name").value = existing ? existing.name : "";
+    document.getElementById("uf-email").value = existing ? existing.email : "";
+    document.getElementById("uf-phone").value = existing ? existing.phone || "" : "";
+    document.getElementById("uf-branch").value = existing ? existing.branch : "Pune";
+    document.getElementById("uf-role").value = existing ? existing.role : "operator";
+    document.getElementById("uf-active").checked = existing ? Boolean(existing.is_active) : true;
+    document.getElementById("uf-password").value = "";
+    document.getElementById("uf-password-label").textContent = existing
+      ? "Reset password (leave blank to keep current)"
+      : "Initial password (8+ characters) *";
+    openDialog("user-dialog");
+  }
+
+  document.getElementById("add-user-btn").addEventListener("click", () => openUserForm(null));
+
+  userForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("user-form-error");
+    errEl.hidden = true;
+    const body = {
+      name: document.getElementById("uf-name").value.trim(),
+      email: document.getElementById("uf-email").value.trim(),
+      phone: document.getElementById("uf-phone").value.trim(),
+      branch: document.getElementById("uf-branch").value.trim(),
+      role: document.getElementById("uf-role").value,
+      is_active: document.getElementById("uf-active").checked,
+      password: document.getElementById("uf-password").value,
+    };
+    const url = state.editingUserId ? `/api/users/${state.editingUserId}` : "/api/users";
+    const method = state.editingUserId ? "PUT" : "POST";
+    try {
+      await apiFetch(url, { method, json: body });
+      closeDialog("user-dialog");
+      showToast(state.editingUserId ? "Team member updated." : "Team member added.", "success");
+      loadUsers();
+    } catch (err) {
+      const detail = err.fields && Object.keys(err.fields).length ? Object.values(err.fields).join(" ") : err.message;
+      errEl.textContent = detail;
+      errEl.hidden = false;
+    }
+  });
+
+  // ---------- Settings & Pickup Addresses ----------
+
+  async function loadSettings() {
+    try {
+      const data = await apiFetch("/api/settings");
+      state.settings = data.settings;
+      state.pickupAddresses = data.pickup_addresses || [];
+
+      const s = data.settings;
+      document.getElementById("set-workspace-name").value = s.workspace_name;
+      document.getElementById("set-support-email").value = s.support_email;
+      document.getElementById("set-support-phone").value = s.support_phone;
+      document.getElementById("set-support-address").value = s.support_address;
+      document.getElementById("set-default-branch").value = s.default_branch;
+      document.getElementById("set-default-mode").value = s.default_mode;
+      document.getElementById("set-default-service").value = s.default_service;
+      document.getElementById("set-awb-copies").value = s.awb_print_copies;
+
+      const canEditSettings = isAdmin();
+      document.getElementById("save-settings-btn").hidden = !canEditSettings;
+      document.getElementById("settings-form").querySelectorAll("input,select,textarea").forEach((ctrl) => {
+        ctrl.disabled = !canEditSettings;
+      });
+      document.getElementById("add-pickup-btn").hidden = !isOperatorOrAdmin();
+
+      renderPickupAddresses();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderPickupAddresses() {
+    const list = document.getElementById("pickup-list");
+    list.innerHTML = "";
+    if (!state.pickupAddresses.length) {
+      list.appendChild(el("div", { className: "empty-state", textContent: "No pickup addresses saved yet." }));
+      return;
+    }
+    const canWrite = isOperatorOrAdmin();
+    state.pickupAddresses.forEach((a) => {
+      const card = el("div", { className: "panel", style: "background:var(--bg-surface);" });
+      const head = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:0.5rem;" }, [
+        el("strong", { textContent: a.alias }),
+      ]);
+      if (a.is_default) {
+        head.appendChild(el("span", { className: "status-chip status-Booked", textContent: "Default" }));
+      }
+      card.appendChild(head);
+      card.appendChild(
+        el("p", {
+          style: "margin:0.35rem 0 0;font-size:0.9rem;color:var(--ink-secondary);",
+          textContent: `${a.address}, ${a.city}, ${a.state} ${a.pincode}, ${a.country}`,
+        })
+      );
+      if (canWrite) {
+        const editBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "Edit" });
+        editBtn.addEventListener("click", () => openPickupForm(a));
+        const delBtn = el("button", { type: "button", className: "btn btn-danger btn-sm", textContent: "Delete" });
+        delBtn.addEventListener("click", () => {
+          confirmAction("Delete Pickup Address", `Delete "${a.alias}"?`, async () => {
+            await apiFetch(`/api/pickup-addresses/${a.id}`, { method: "DELETE" });
+            showToast("Pickup address deleted.", "success");
+            loadSettings();
+          });
+        });
+        card.appendChild(el("div", { style: "margin-top:0.65rem;display:flex;gap:0.5rem;" }, [editBtn, delBtn]));
+      }
+      list.appendChild(card);
+    });
+  }
+
+  document.getElementById("settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("settings-feedback");
+    fb.hidden = true;
+    try {
+      const res = await apiFetch("/api/settings", {
+        method: "PUT",
+        json: {
+          workspace_name: document.getElementById("set-workspace-name").value.trim(),
+          support_email: document.getElementById("set-support-email").value.trim(),
+          support_phone: document.getElementById("set-support-phone").value.trim(),
+          support_address: document.getElementById("set-support-address").value.trim(),
+          default_branch: document.getElementById("set-default-branch").value.trim(),
+          default_mode: document.getElementById("set-default-mode").value,
+          default_service: document.getElementById("set-default-service").value,
+          awb_print_copies: Number(document.getElementById("set-awb-copies").value),
+          hero_bg_opacity: state.settings && state.settings.hero_bg_opacity != null ? Number(state.settings.hero_bg_opacity) : 24,
+        },
+      });
+      state.settings = res.settings;
+      fb.className = "alert alert-success";
+      fb.textContent = "Workspace settings saved.";
+      fb.hidden = false;
+    } catch (err) {
+      const detail = err.fields && Object.keys(err.fields).length ? Object.values(err.fields).join(" ") : err.message;
+      fb.className = "alert alert-error";
+      fb.textContent = detail;
+      fb.hidden = false;
+    }
+  });
+
+  // ---------- Home Page Settings (Hero Background, Opacity & Slider Images) ----------
+
+  function updateHomepageBgPreview(opacityVal, imageUrl = null) {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(Number(opacityVal)) ? Math.round(Number(opacityVal)) : 24));
+    const input = document.getElementById("hp-bg-opacity");
+    const badge = document.getElementById("hp-bg-opacity-value");
+    const previewImg = document.getElementById("hp-bg-preview-img");
+    if (input) input.value = String(clamped);
+    if (badge) badge.textContent = `${clamped}%`;
+    if (previewImg) {
+      previewImg.style.opacity = String(clamped / 100);
+      if (imageUrl) previewImg.src = imageUrl;
+    }
+  }
+
+  document.getElementById("hp-bg-opacity").addEventListener("input", (e) => {
+    updateHomepageBgPreview(e.target.value);
+  });
+
+  document.getElementById("hp-bg-file").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    const status = document.getElementById("hp-bg-file-status");
+    if (!file) return;
+    if (status) status.textContent = `Selected: ${file.name} (click Save to publish)`;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        updateHomepageBgPreview(document.getElementById("hp-bg-opacity").value, reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+
+  function applyHomepagePayloadToUi(data) {
+    state.homepage = data;
+    updateHomepageBgPreview(data.hero_bg_opacity, data.hero_bg_url);
+    document.getElementById("hp-bg-reset-btn").hidden = !data.hero_bg_is_custom;
+    document.getElementById("hp-bg-file").value = "";
+    document.getElementById("hp-bg-file-status").textContent = data.hero_bg_is_custom
+      ? "Using custom uploaded background image."
+      : "Currently using default Falcon fleet backdrop.";
+  }
+
+  async function loadHomepageSettings() {
+    if (!isAdmin()) return;
+    try {
+      const data = await apiFetch("/api/homepage-settings");
+      applyHomepagePayloadToUi(data);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  document.getElementById("hp-bg-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("hp-bg-feedback");
+    const saveBtn = document.getElementById("hp-bg-save-btn");
+    fb.hidden = true;
+    saveBtn.disabled = true;
+    try {
+      const fd = new FormData();
+      fd.append("hero_bg_opacity", String(Number(document.getElementById("hp-bg-opacity").value)));
+      const fileInput = document.getElementById("hp-bg-file");
+      if (fileInput.files && fileInput.files[0]) {
+        fd.append("background_image", fileInput.files[0]);
+      }
+      const updated = await apiFetch("/api/homepage-settings/background", { method: "POST", body: fd });
+      applyHomepagePayloadToUi(updated);
+      if (state.settings) state.settings.hero_bg_opacity = updated.hero_bg_opacity;
+      fb.className = "alert alert-success";
+      fb.textContent = "Home page background and opacity updated.";
+      fb.hidden = false;
+    } catch (err) {
+      fb.className = "alert alert-error";
+      fb.textContent = err.message;
+      fb.hidden = false;
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("hp-bg-reset-btn").addEventListener("click", async () => {
+    const fb = document.getElementById("hp-bg-feedback");
+    const resetBtn = document.getElementById("hp-bg-reset-btn");
+    fb.hidden = true;
+    resetBtn.disabled = true;
+    try {
+      const fd = new FormData();
+      fd.append("hero_bg_opacity", String(Number(document.getElementById("hp-bg-opacity").value)));
+      fd.append("reset_image", "true");
+      const updated = await apiFetch("/api/homepage-settings/background", { method: "POST", body: fd });
+      applyHomepagePayloadToUi(updated);
+      showToast("Hero background image restored to default.", "success");
+    } catch (err) {
+      fb.className = "alert alert-error";
+      fb.textContent = err.message;
+      fb.hidden = false;
+    } finally {
+      resetBtn.disabled = false;
+    }
+  });
+
+  function openPickupForm(existing = null) {
+    state.editingPickupId = existing ? existing.id : null;
+    document.getElementById("pickup-form-error").hidden = true;
+    document.getElementById("pickup-dialog-title").textContent = existing ? "Edit Pickup Address" : "Add Pickup Address";
+    document.getElementById("pf-alias").value = existing ? existing.alias : "";
+    document.getElementById("pf-address").value = existing ? existing.address : "";
+    document.getElementById("pf-city").value = existing ? existing.city : "";
+    document.getElementById("pf-state").value = existing ? existing.state : "";
+    document.getElementById("pf-pincode").value = existing ? existing.pincode : "";
+    document.getElementById("pf-country").value = existing ? existing.country : "India";
+    document.getElementById("pf-default").checked = existing ? Boolean(existing.is_default) : false;
+    openDialog("pickup-dialog");
+  }
+
+  document.getElementById("add-pickup-btn").addEventListener("click", () => openPickupForm(null));
+
+  document.getElementById("pickup-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("pickup-form-error");
+    errEl.hidden = true;
+    const body = {
+      alias: document.getElementById("pf-alias").value.trim(),
+      address: document.getElementById("pf-address").value.trim(),
+      city: document.getElementById("pf-city").value.trim(),
+      state: document.getElementById("pf-state").value.trim(),
+      pincode: document.getElementById("pf-pincode").value.trim(),
+      country: document.getElementById("pf-country").value.trim(),
+      is_default: document.getElementById("pf-default").checked,
+    };
+    const url = state.editingPickupId ? `/api/pickup-addresses/${state.editingPickupId}` : "/api/pickup-addresses";
+    const method = state.editingPickupId ? "PUT" : "POST";
+    try {
+      await apiFetch(url, { method, json: body });
+      closeDialog("pickup-dialog");
+      showToast("Pickup address saved.", "success");
+      loadSettings();
+    } catch (err) {
+      const detail = err.fields && Object.keys(err.fields).length ? Object.values(err.fields).join(" ") : err.message;
+      errEl.textContent = detail;
+      errEl.hidden = false;
+    }
+  });
+
+  // ---------- Confirmation Dialog & Refresh ----------
+
+  function confirmAction(title, msg, onConfirm) {
+    document.getElementById("confirm-dialog-title").textContent = title;
+    document.getElementById("confirm-dialog-msg").textContent = msg;
+    state.confirmCallback = onConfirm;
+    openDialog("confirm-dialog");
+  }
+
+  document.getElementById("confirm-dialog-ok").addEventListener("click", async () => {
+    const fn = state.confirmCallback;
+    state.confirmCallback = null;
+    closeDialog("confirm-dialog");
+    if (fn) {
+      try {
+        await fn();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    }
+  });
+
+  function refreshActiveViews() {
+    if (state.activeSection === "overview") loadOverview();
+    else if (state.activeSection === "shipments") loadShipments();
+  }
+
+  initSession();
+});

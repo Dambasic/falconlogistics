@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>About Us | {{ contact.workspace_name }} (Falcon Couriers)</title>
+  <meta name="description" content="About Falcon Couriers (Falcon Logistics): Managing Director Mr. Hanumant Uttekar, our 2007–2025 growth journey, and the leading brands we serve.">
+  <link rel="icon" type="image/png" href="/static/falcon-logo.png">
+  <link rel="stylesheet" href="/static/css/styles.css?v=15">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-link" href="/" aria-label="{{ contact.workspace_name }} Home">
+        <img src="/static/falcon-logo.png" alt="Falcon Couriers logo" class="brand-logo" width="60" height="46">
+        <span>
+          {{ contact.workspace_name }}
+          <span class="brand-text-sub">Falcon Couriers</span>
+        </span>
+      </a>
+
+      <nav class="public-nav" aria-label="Primary">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm nav-toggle"
+          id="public-nav-toggle"
+          aria-expanded="false"
+          aria-controls="public-nav-menu"
+        >
+          Menu
+        </button>
+        <ul class="nav-links" id="public-nav-menu">
+          <li><a href="/#services">Services</a></li>
+          <li><a href="/about" aria-current="page">About</a></li>
+          <li><a href="/#contact">Contact</a></li>
+          <li><a href="/track">Track a shipment</a></li>
+          <li><a href="/app" class="btn btn-primary btn-sm">Operations login</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <!-- About Hero (Visual + Short Intro + 3 Prominent Stats) -->
+    <section class="about-hero-section">
+      <div class="container hero-split-50">
+        <div class="hero-copy hero-enter">
+          <a href="/" class="back-pill-link">&larr; Back to home</a>
+          <span class="hero-eyebrow" style="margin-top: 0.75rem;">
+            <span class="hero-eyebrow-dot" aria-hidden="true"></span>
+            About Falcon Couriers &middot; Founded 2007
+          </span>
+          <h1 class="hero-title hero-title-lg">
+            We don&rsquo;t just move parcels &mdash; <span>we move promises.</span>
+          </h1>
+          <p class="hero-lead hero-lead-concise">
+            Customer-centric courier and logistics operations built on precision, transparent milestones, and on-time accountability since 2007.
+          </p>
+
+          <div class="about-stats-3" aria-label="Key company statistics">
+            <div class="about-stat-box">
+              <strong>30+ Years</strong>
+              <span>Industry Experience</span>
+            </div>
+            <div class="about-stat-box">
+              <strong>100+</strong>
+              <span>Trusted Clients</span>
+            </div>
+            <div class="about-stat-box">
+              <strong>120 Tons/yr</strong>
+              <span>Annual Volume (2025)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-media-col hero-enter hero-enter-delay">
+          <div class="hero-image-card">
+            <picture>
+              <source srcset="/static/images/about-hub.webp?v=12" type="image/webp">
+              <img
+                src="/static/images/about-hub.jpg?v=12"
+                alt="Automated parcel sorting hub interior with organized dispatch conveyors"
+                class="hero-main-img"
+                width="960"
+                height="600"
+                fetchpriority="high"
+                decoding="async"
+              >
+            </picture>
+            <div class="hero-image-caption">
+              <span class="hero-caption-pill">4 Network Offices</span>
+              <strong>Pan-India &amp; International Reach</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Leadership Profile -->
+    <section class="section" id="leadership">
+      <div class="container">
+        <article class="leadership-spotlight-card" data-reveal>
+          <div class="leadership-profile-col">
+            <div class="leader-monogram leader-monogram-lg" aria-hidden="true">HU</div>
+            <div>
+              <span class="leader-kicker">Leadership &middot; 30+ Years Experience</span>
+              <h2 class="leader-name">Mr. Hanumant Uttekar</h2>
+              <p class="leader-role">Managing Director, Falcon Couriers</p>
+            </div>
+          </div>
+          <div class="leadership-summary-col">
+            <p class="leader-bio">
+              With over 30 years in the courier and logistics industry, Mr. Hanumant Uttekar grew Falcon Couriers
+              from limited local operations into a trusted pan-India logistics partner &mdash; grounded in accountability,
+              transparency, and service excellence.
+            </p>
+            <div class="leader-cta-inline">
+              <a href="/track" class="btn btn-coral btn-sm">Track Shipment</a>
+              <a href="/#contact" class="btn btn-outline-light btn-sm">Contact Desk</a>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Interactive Company Journey (2007 - 2025) -->
+    <section class="section section-surface" id="journey" aria-labelledby="about-journey-title">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Company Journey (2007 – 2025)</span>
+            <h2 class="section-title" id="about-journey-title">Growth built on trust &amp; performance</h2>
+          </div>
+          <p class="section-subtitle">
+            Click any year to inspect offices, client reach, and annual load milestones.
+          </p>
+        </div>
+
+        <div class="wave-timeline-wrap" id="journey-timeline" data-reveal>
+          <div class="wave-svg-stage" aria-hidden="true">
+            <svg class="wave-svg" viewBox="0 0 1200 140" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="aboutWaveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#383080" />
+                  <stop offset="50%" stop-color="#FB9662" />
+                  <stop offset="100%" stop-color="#383080" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M 40 90 C 145 90, 175 38, 300 38 C 425 38, 465 104, 600 104 C 735 104, 775 38, 900 38 C 1025 38, 1065 82, 1160 82"
+                fill="none"
+                stroke="#E4E0F3"
+                stroke-width="14"
+                stroke-linecap="round"
+              />
+              <path
+                d="M 40 90 C 145 90, 175 38, 300 38 C 425 38, 465 104, 600 104 C 735 104, 775 38, 900 38 C 1025 38, 1065 82, 1160 82"
+                fill="none"
+                stroke="url(#aboutWaveGrad)"
+                stroke-width="4.5"
+                stroke-linecap="round"
+              />
+              <path
+                class="wave-flow-dash"
+                d="M 40 90 C 145 90, 175 38, 300 38 C 425 38, 465 104, 600 104 C 735 104, 775 38, 900 38 C 1025 38, 1065 82, 1160 82"
+                fill="none"
+                stroke="#FFFFFF"
+                stroke-opacity="0.72"
+                stroke-width="2"
+                stroke-dasharray="8 14"
+                stroke-linecap="round"
+              />
+              <g class="wave-nodes">
+                <circle cx="110" cy="80" r="13" fill="#FFFFFF" stroke="#383080" stroke-width="4" />
+                <circle cx="110" cy="80" r="5" fill="#FB9662" />
+                <circle cx="330" cy="40" r="13" fill="#FFFFFF" stroke="#383080" stroke-width="4" />
+                <circle cx="330" cy="40" r="5" fill="#FB9662" />
+                <circle cx="600" cy="104" r="13" fill="#FFFFFF" stroke="#FB9662" stroke-width="4" />
+                <circle cx="600" cy="104" r="5" fill="#383080" />
+                <circle cx="870" cy="40" r="13" fill="#FFFFFF" stroke="#383080" stroke-width="4" />
+                <circle cx="870" cy="40" r="5" fill="#FB9662" />
+                <circle cx="1090" cy="76" r="15" fill="#383080" stroke="#FB9662" stroke-width="4" />
+                <circle cx="1090" cy="76" r="5.5" fill="#FFFFFF" />
+              </g>
+            </svg>
+          </div>
+
+          <div class="journey-grid journey-grid-waved" role="tablist" aria-label="Falcon Couriers milestones 2007 to 2025">
+            <button
+              type="button"
+              class="journey-card journey-btn is-wave-low"
+              role="tab"
+              aria-selected="false"
+              data-year="2007"
+              data-phase="Foundation Year"
+              data-offices="1 Launch Desk (Pune)"
+              data-customers="10 Customers"
+              data-load="Initial Operations"
+              data-summary="Founded in 2007 serving 10 customers with reliable, hands-on courier deliveries."
+            >
+              <div class="journey-year-row">
+                <span class="journey-year journey-year-xl">2007</span>
+                <span class="journey-badge">Founded</span>
+              </div>
+              <p class="journey-mini"><strong>10</strong> Customers</p>
+            </button>
+
+            <button
+              type="button"
+              class="journey-card journey-btn is-wave-high"
+              role="tab"
+              aria-selected="false"
+              data-year="2011"
+              data-phase="Parcel &amp; Document Expansion"
+              data-offices="2 Offices"
+              data-customers="25 Customers"
+              data-load="50 Tons Yearly Load"
+              data-summary="Expanded to 2 offices handling Documents and Non-Document Parcels across 50 Tons annually."
+            >
+              <div class="journey-year-row">
+                <span class="journey-year journey-year-xl">2011</span>
+                <span class="journey-badge">50 Tons</span>
+              </div>
+              <p class="journey-mini"><strong>2 Offices</strong> &middot; 25 Clients</p>
+            </button>
+
+            <button
+              type="button"
+              class="journey-card journey-btn is-wave-low"
+              role="tab"
+              aria-selected="false"
+              data-year="2018"
+              data-phase="Industrial Scale-Up"
+              data-offices="3 Offices"
+              data-customers="60+ Customers"
+              data-load="70 Tons Yearly Load"
+              data-summary="Scaled network to 3 offices supporting 60+ enterprise clients and 70 Tons yearly cargo volume."
+            >
+              <div class="journey-year-row">
+                <span class="journey-year journey-year-xl">2018</span>
+                <span class="journey-badge">70 Tons</span>
+              </div>
+              <p class="journey-mini"><strong>3 Offices</strong> &middot; 60+ Clients</p>
+            </button>
+
+            <button
+              type="button"
+              class="journey-card journey-btn is-wave-high"
+              role="tab"
+              aria-selected="false"
+              data-year="2022"
+              data-phase="Multi-Hub Network"
+              data-offices="4 Offices"
+              data-customers="80+ Customers"
+              data-load="90 Tons Yearly Load"
+              data-summary="Strengthened operations across 4 offices serving 80+ clients with 90 Tons yearly parcel load."
+            >
+              <div class="journey-year-row">
+                <span class="journey-year journey-year-xl">2022</span>
+                <span class="journey-badge">90 Tons</span>
+              </div>
+              <p class="journey-mini"><strong>4 Offices</strong> &middot; 80+ Clients</p>
+            </button>
+
+            <button
+              type="button"
+              class="journey-card journey-btn is-wave-low is-active"
+              role="tab"
+              aria-selected="true"
+              data-year="2025"
+              data-phase="Enterprise Reliability"
+              data-offices="4 Offices"
+              data-customers="100+ Customers"
+              data-load="120 Tons Yearly Load"
+              data-summary="Moving 120 Tons annually across 4 offices for 100+ leading brands and institutions."
+            >
+              <div class="journey-year-row">
+                <span class="journey-year journey-year-xl">2025</span>
+                <span class="journey-badge is-highlight">120 Tons</span>
+              </div>
+              <p class="journey-mini"><strong>4 Offices</strong> &middot; 100+ Clients</p>
+            </button>
+          </div>
+
+          <div class="journey-detail-panel" id="journey-detail-panel" aria-live="polite">
+            <div class="journey-detail-head">
+              <span class="journey-detail-year" id="jd-year">2025</span>
+              <div>
+                <h3 id="jd-phase">Enterprise Reliability</h3>
+                <p id="jd-summary">Moving 120 Tons annually across 4 offices for 100+ leading brands and institutions.</p>
+              </div>
+            </div>
+            <div class="journey-detail-stats">
+              <div><span>Offices</span><strong id="jd-offices">4 Offices</strong></div>
+              <div><span>Customers</span><strong id="jd-customers">100+ Customers</strong></div>
+              <div><span>Annual Volume</span><strong id="jd-load">120 Tons Yearly Load</strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Five Reasons to Trust Falcon -->
+    <section class="section" id="why-falcon" aria-labelledby="about-why-heading">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Why Choose Falcon</span>
+            <h2 class="section-title" id="about-why-heading">Five reasons organizations trust Falcon</h2>
+          </div>
+          <a href="/#services" class="btn btn-secondary btn-sm">Explore Services &rarr;</a>
+        </div>
+
+        <div class="why-cards-5">
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>
+              </svg>
+            </div>
+            <h3>30+ Years Industry Experience</h3>
+            <p>Decades of operational command across critical dispatch lanes.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+            </div>
+            <h3>Pan-India &amp; International Network</h3>
+            <p>Delivering across Indian cities, towns, and global hubs.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/>
+              </svg>
+            </div>
+            <h3>Transparent Pricing</h3>
+            <p>Clear Cash, Credit, FOD, and quotation billing terms.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+            </div>
+            <h3>Trusted by Leading Brands</h3>
+            <p>Long-term delivery partner to 100+ enterprises and universities.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>
+              </svg>
+            </div>
+            <h3>On-Time Delivery Commitment</h3>
+            <p>Proactive tracking and follow-up until confirmed POD.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Key Customers -->
+    <section class="section section-surface" id="customers" aria-labelledby="about-customers-title">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Our Key Customers</span>
+            <h2 class="section-title" id="about-customers-title">Trusted by leading brands &amp; institutions</h2>
+          </div>
+          <p class="section-subtitle">
+            Serving 100+ enterprise manufacturers, automotive leaders, and universities.
+          </p>
+        </div>
+
+        <ul class="clients-logo-grid" data-reveal aria-label="Key corporate and institutional clients of Falcon Couriers">
+          <li class="client-logo-card" title="Atlas Copco">
+            <picture>
+              <source srcset="/static/images/clients/atlas-copco.webp" type="image/webp">
+              <img src="/static/images/clients/atlas-copco.png" alt="Atlas Copco" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="D Y Patil University">
+            <picture>
+              <source srcset="/static/images/clients/dy-patil.webp" type="image/webp">
+              <img src="/static/images/clients/dy-patil.png" alt="D Y Patil University" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Brose — Excellence in Mechatronics">
+            <picture>
+              <source srcset="/static/images/clients/brose.webp" type="image/webp">
+              <img src="/static/images/clients/brose.png" alt="Brose" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Binex">
+            <picture>
+              <source srcset="/static/images/clients/binex.webp" type="image/webp">
+              <img src="/static/images/clients/binex.png" alt="Binex" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Biltz">
+            <picture>
+              <source srcset="/static/images/clients/biltz.webp" type="image/webp">
+              <img src="/static/images/clients/biltz.png" alt="Biltz" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="FORVIA faurecia">
+            <picture>
+              <source srcset="/static/images/clients/forvia-faurecia.webp" type="image/webp">
+              <img src="/static/images/clients/forvia-faurecia.png" alt="FORVIA faurecia" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Chicago Pneumatic">
+            <picture>
+              <source srcset="/static/images/clients/chicago-pneumatic.webp" type="image/webp">
+              <img src="/static/images/clients/chicago-pneumatic.png" alt="Chicago Pneumatic" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Eureka Engineering Enterprises">
+            <picture>
+              <source srcset="/static/images/clients/eureka.webp" type="image/webp">
+              <img src="/static/images/clients/eureka.png" alt="Eureka Engineering Enterprises" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Avcon Controls Pvt. Ltd.">
+            <picture>
+              <source srcset="/static/images/clients/avcon.webp" type="image/webp">
+              <img src="/static/images/clients/avcon.png" alt="Avcon Controls Pvt. Ltd." loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Manas Microsystems Private Limited">
+            <picture>
+              <source srcset="/static/images/clients/manas.webp" type="image/webp">
+              <img src="/static/images/clients/manas.png" alt="Manas Microsystems Pvt. Ltd." loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="BFW (Bharat Fritz Werner)">
+            <picture>
+              <source srcset="/static/images/clients/bfw.webp" type="image/webp">
+              <img src="/static/images/clients/bfw.png" alt="BFW (Bharat Fritz Werner)" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Timken">
+            <picture>
+              <source srcset="/static/images/clients/timken.webp" type="image/webp">
+              <img src="/static/images/clients/timken.png" alt="Timken" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="GGB">
+            <picture>
+              <source srcset="/static/images/clients/ggb.webp" type="image/webp">
+              <img src="/static/images/clients/ggb.png" alt="GGB" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="V. R. Coatings Pvt. Ltd.">
+            <picture>
+              <source srcset="/static/images/clients/vr-coatings.webp" type="image/webp">
+              <img src="/static/images/clients/vr-coatings.png" alt="V. R. Coatings Pvt. Ltd." loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="NEA (Neuman &amp; Esser)">
+            <picture>
+              <source srcset="/static/images/clients/nea.webp" type="image/webp">
+              <img src="/static/images/clients/nea.png" alt="NEA (Neuman &amp; Esser)" loading="lazy" decoding="async">
+            </picture>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Deep-Purple Contact Us CTA -->
+    <section class="section" id="contact">
+      <div class="container">
+        <div class="contact-panel contact-panel-rich" data-reveal>
+          <div class="contact-intro">
+            <span class="contact-label">Contact Us</span>
+            <h2>Ready to ship with {{ contact.workspace_name }}?</h2>
+            <p>
+              Reach our Pune head office for pickups, corporate accounts, or live support.
+            </p>
+            <div class="contact-cta-row">
+              <a href="/track" class="btn btn-coral">Track Shipment</a>
+              <a href="tel:{{ contact.support_phone }}" class="btn btn-outline-light">Contact Us</a>
+            </div>
+          </div>
+
+          <div class="contact-details-grid">
+            <div class="contact-detail-box">
+              <span class="contact-label">Phone &amp; Support Desk</span>
+              <h3><a href="tel:{{ contact.support_phone }}">{{ contact.support_phone }}</a></h3>
+              <p>24/7 shipment support &amp; pickups</p>
+            </div>
+
+            <div class="contact-detail-box">
+              <span class="contact-label">Email</span>
+              <h3><a href="mailto:{{ contact.support_email }}">{{ contact.support_email }}</a></h3>
+              <p>Quotes, PODs &amp; corporate accounts</p>
+            </div>
+
+            <div class="contact-detail-box">
+              <span class="contact-label">Website</span>
+              <h3><a href="https://falconcouriers.in/" target="_blank" rel="noopener noreferrer">falconcouriers.in</a></h3>
+              <p>Official Falcon Couriers portal</p>
+            </div>
+
+            <div class="contact-detail-box">
+              <span class="contact-label">Head Office Address</span>
+              <p class="contact-address-text">{{ contact.support_address }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <div class="footer-brand-row">
+          <img src="/static/falcon-logo.png" alt="" class="footer-logo" width="44" height="34">
+          <div>
+            <strong>{{ contact.workspace_name }} &middot; Falcon Couriers</strong>
+            <p class="footer-sub">Moving Every Shipment. Delivering Every Promise.</p>
+          </div>
+        </div>
+      </div>
+      <ul class="footer-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/#services">Services</a></li>
+        <li><a href="/about">About Us</a></li>
+        <li><a href="/#contact">Contact</a></li>
+        <li><a href="/track">Track a shipment</a></li>
+        <li><a href="/app">Operations login</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <script src="/static/js/public.js?v=9" defer></script>
+</body>
+</html>

@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ contact.workspace_name }} (Falcon Couriers) — Moving Every Shipment. Delivering Every Promise.</title>
+  <meta name="description" content="Falcon Logistics (Falcon Couriers) delivers reliable domestic, express, bulk corporate, and international shipping backed by 30+ years of leadership experience.">
+  <link rel="icon" type="image/png" href="/static/falcon-logo.png">
+  <link rel="stylesheet" href="/static/css/styles.css?v=15">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-link" href="/" aria-label="{{ contact.workspace_name }} Home">
+        <img src="/static/falcon-logo.png" alt="Falcon Couriers logo" class="brand-logo" width="60" height="46">
+        <span>
+          {{ contact.workspace_name }}
+          <span class="brand-text-sub">Falcon Couriers</span>
+        </span>
+      </a>
+
+      <nav class="public-nav" aria-label="Primary">
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm nav-toggle"
+          id="public-nav-toggle"
+          aria-expanded="false"
+          aria-controls="public-nav-menu"
+        >
+          Menu
+        </button>
+        <ul class="nav-links" id="public-nav-menu">
+          <li><a href="#services">Services</a></li>
+          <li><a href="/about">About</a></li>
+          <li><a href="#contact">Contact</a></li>
+          <li><a href="/track">Track a shipment</a></li>
+          <li><a href="/app" class="btn btn-primary btn-sm">Operations login</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <!-- 1. Hero Section (Customizable Hero Background & Opacity) -->
+    <section class="hero-section hero-redesign hero-has-bg">
+      <div
+        class="hero-bg-layer"
+        aria-hidden="true"
+        data-bg-opacity="{{ homepage.hero_bg_opacity }}"
+        style="--hero-bg-opacity: {{ '%.2f'|format((homepage.hero_bg_opacity or 0) / 100.0) }};"
+      >
+        {% if homepage.hero_bg_is_custom %}
+        <img src="{{ homepage.hero_bg_url }}" alt="" class="hero-bg-img" width="1024" height="576" fetchpriority="high" decoding="async">
+        {% else %}
+        <picture>
+          <source srcset="{{ homepage.hero_bg_url }}?v=15" type="image/webp">
+          <img src="{{ homepage.hero_bg_fallback_url }}?v=15" alt="" class="hero-bg-img" width="1024" height="576" fetchpriority="high" decoding="async">
+        </picture>
+        {% endif %}
+      </div>
+
+      <div class="container hero-open-banner">
+        <div class="hero-open-copy hero-enter">
+          <span class="hero-eyebrow">
+            <span class="hero-eyebrow-dot" aria-hidden="true"></span>
+            Trusted Since 2007 &middot; Pan-India &amp; Global
+          </span>
+          <h1 class="hero-title hero-title-lg">
+            Moving Every Shipment. <span>Delivering Every Promise.</span>
+          </h1>
+          <p class="hero-lead hero-lead-concise">
+            Fast, accountable domestic and international courier operations across air and surface routes, backed by real-time AWB visibility.
+          </p>
+          <div class="hero-actions">
+            <a href="/track" class="btn btn-primary btn-lg">Track Shipment</a>
+            <a href="#services" class="btn btn-secondary btn-lg">Explore Services</a>
+          </div>
+          <div class="hero-stat-strip" aria-label="Company scale highlights">
+            <div class="hero-stat-pill">
+              <strong>30+ Yrs</strong>
+              <span>Industry Experience</span>
+            </div>
+            <div class="hero-stat-pill">
+              <strong>100+</strong>
+              <span>Trusted Clients</span>
+            </div>
+            <div class="hero-stat-pill">
+              <strong>120 Tons/yr</strong>
+              <span>Annual Volume</span>
+            </div>
+            <div class="hero-stat-pill">
+              <strong>4 Offices</strong>
+              <span>Dispatch Hubs</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Services Section (4 Large Visual Cards + Compact Secondary Row) -->
+    <section class="section" id="services" aria-labelledby="services-heading">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Our Services</span>
+            <h2 class="section-title" id="services-heading">Core logistics built for speed and safety</h2>
+          </div>
+          <p class="section-subtitle">
+            Dependable shipping tiers designed for urgent dispatches and enterprise cargo.
+          </p>
+        </div>
+
+        <div class="services-grid-4">
+          <article class="service-feature-card" data-reveal>
+            <a href="/track" class="service-feature-link">
+              <div class="service-feature-media">
+                <picture>
+                  <source srcset="/static/images/service-domestic.webp?v=14" type="image/webp">
+                  <img src="/static/images/service-domestic.jpg?v=14" alt="Falcon purple express logistics truck traveling along highway for domestic delivery" loading="lazy" decoding="async" width="960" height="540">
+                </picture>
+              </div>
+              <div class="service-feature-body">
+                <h3>Domestic Shipping</h3>
+                <p>Door-to-door air and surface movement across Indian metros, towns, and regional pincodes.</p>
+                <span class="service-explore">Explore <span aria-hidden="true">&rarr;</span></span>
+              </div>
+            </a>
+          </article>
+
+          <article class="service-feature-card" data-reveal>
+            <a href="#contact" class="service-feature-link">
+              <div class="service-feature-media">
+                <picture>
+                  <source srcset="/static/images/service-international.webp?v=14" type="image/webp">
+                  <img src="/static/images/service-international.jpg?v=14" alt="Falcon cargo airplane taking off above palletized air freight containers" loading="lazy" decoding="async" width="960" height="540">
+                </picture>
+              </div>
+              <div class="service-feature-body">
+                <h3>International Shipping</h3>
+                <p>Cross-border documents and commercial parcels with multi-carrier forwarding support.</p>
+                <span class="service-explore">Explore <span aria-hidden="true">&rarr;</span></span>
+              </div>
+            </a>
+          </article>
+
+          <article class="service-feature-card" data-reveal>
+            <a href="/track" class="service-feature-link">
+              <div class="service-feature-media">
+                <picture>
+                  <source srcset="/static/images/service-express.webp?v=14" type="image/webp">
+                  <img src="/static/images/service-express.jpg?v=14" alt="Falcon courier in purple uniform handing over branded parcel box at doorstep" loading="lazy" decoding="async" width="960" height="540">
+                </picture>
+              </div>
+              <div class="service-feature-body">
+                <h3>Express &amp; Same-Day Delivery</h3>
+                <p>Priority dispatch lanes built for urgent contracts, spares, and time-sensitive parcels.</p>
+                <span class="service-explore">Explore <span aria-hidden="true">&rarr;</span></span>
+              </div>
+            </a>
+          </article>
+
+          <article class="service-feature-card" data-reveal>
+            <a href="#contact" class="service-feature-link">
+              <div class="service-feature-media">
+                <picture>
+                  <source srcset="/static/images/service-corporate.webp?v=14" type="image/webp">
+                  <img src="/static/images/service-corporate.jpg?v=14" alt="Falcon specialist handling bulk warehouse cargo alongside pallet racks and forklift" loading="lazy" decoding="async" width="960" height="540">
+                </picture>
+              </div>
+              <div class="service-feature-body">
+                <h3>Bulk &amp; Corporate Shipments</h3>
+                <p>Scheduled B2B contract dispatches, credit billing, and quotation-managed freight.</p>
+                <span class="service-explore">Explore <span aria-hidden="true">&rarr;</span></span>
+              </div>
+            </a>
+          </article>
+        </div>
+
+        <!-- Secondary Specialized Services Bar -->
+        <div class="services-secondary-strip" data-reveal aria-label="Additional shipping services">
+          <div class="secondary-strip-label">Additional Solutions:</div>
+          <div class="secondary-strip-items">
+            <span class="secondary-chip">E-commerce &amp; Business Logistics (COD &amp; RTO)</span>
+            <span class="secondary-chip">Gift &amp; Surprise Deliveries</span>
+            <span class="secondary-chip">Secure &amp; Insured Deliveries</span>
+          </div>
+          <a href="#contact" class="secondary-strip-cta">Request a Quote &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Why Choose Falcon (5 Reasons) -->
+    <section class="section section-surface" id="why-falcon" aria-labelledby="why-heading">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Why Choose Falcon</span>
+            <h2 class="section-title" id="why-heading">Five commitments behind every parcel</h2>
+          </div>
+          <a href="/about" class="btn btn-secondary btn-sm">Our Story &amp; Leadership &rarr;</a>
+        </div>
+
+        <div class="why-cards-5">
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>
+              </svg>
+            </div>
+            <h3>30+ Years Industry Experience</h3>
+            <p>Decades of hands-on command across courier and cargo logistics.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+            </div>
+            <h3>Pan-India &amp; International Network</h3>
+            <p>Multi-carrier reach across Indian cities, towns, and global hubs.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/>
+              </svg>
+            </div>
+            <h3>Transparent Pricing</h3>
+            <p>Clear Cash, Credit, FOD, and quotation tariffs with no hidden fees.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+            </div>
+            <h3>Trusted by Leading Brands</h3>
+            <p>Long-term partner to 100+ manufacturers and premier institutions.</p>
+          </article>
+
+          <article class="why-feature-card" data-reveal>
+            <div class="why-feature-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>
+              </svg>
+            </div>
+            <h3>On-Time Delivery Commitment</h3>
+            <p>Proactive tracking and hub follow-up until verified POD.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Logistics in Action (Visual 6-Image Gallery) -->
+    <section class="section" id="gallery" aria-labelledby="gallery-heading">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Logistics in Action</span>
+            <h2 class="section-title" id="gallery-heading">Operations across every stage of transit</h2>
+          </div>
+          <p class="section-subtitle">
+            Coordinated parcel handling from sorting bays and fulfillment desks to air and surface fleets.
+          </p>
+        </div>
+
+        <div class="gallery-grid-6">
+          <figure class="gallery-card" data-reveal>
+            <picture>
+              <source srcset="/static/images/service-corporate.webp?v=14" type="image/webp">
+              <img src="/static/images/service-corporate.jpg?v=14" alt="Forklift moving stacked pallets in modern logistics warehouse aisle" loading="lazy" decoding="async" width="960" height="540">
+            </picture>
+            <figcaption>
+              <strong>Warehouse Operations</strong>
+              <span>Organized pallet staging &amp; bulk dispatch bays</span>
+            </figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-reveal>
+            <picture>
+              <source srcset="/static/images/about-hub.webp?v=12" type="image/webp">
+              <img src="/static/images/about-hub.jpg?v=12" alt="Modern parcel sorting hub with automated conveyor lanes and bins" loading="lazy" decoding="async" width="960" height="540">
+            </picture>
+            <figcaption>
+              <strong>Parcel Sorting &amp; Handling</strong>
+              <span>Structured conveyor routing across dispatch hubs</span>
+            </figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-reveal>
+            <picture>
+              <source srcset="/static/images/service-domestic.webp?v=14" type="image/webp">
+              <img src="/static/images/service-domestic.jpg?v=14" alt="Falcon express linehaul truck moving freight across regional highways" loading="lazy" decoding="async" width="960" height="540">
+            </picture>
+            <figcaption>
+              <strong>Delivery Fleet</strong>
+              <span>Multi-city surface movement and doorstep dispatch</span>
+            </figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-reveal>
+            <picture>
+              <source srcset="/static/images/service-insured.webp?v=12" type="image/webp">
+              <img src="/static/images/service-insured.jpg?v=12" alt="Protective tamper-evident crate with corner guards and security seal" loading="lazy" decoding="async" width="960" height="540">
+            </picture>
+            <figcaption>
+              <strong>Industrial Packaging</strong>
+              <span>Tamper-evident sealing and cushioned protection</span>
+            </figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-reveal>
+            <picture>
+              <source srcset="/static/images/service-international.webp?v=14" type="image/webp">
+              <img src="/static/images/service-international.jpg?v=14" alt="Cargo freighter parked beside palletized air cargo containers at sunset" loading="lazy" decoding="async" width="960" height="540">
+            </picture>
+            <figcaption>
+              <strong>Cargo Transportation</strong>
+              <span>Priority air linehaul &amp; cross-border connections</span>
+            </figcaption>
+          </figure>
+
+          <figure class="gallery-card" data-reveal>
+            <picture>
+              <source srcset="/static/images/service-ecommerce.webp?v=12" type="image/webp">
+              <img src="/static/images/service-ecommerce.jpg?v=12" alt="Fulfillment packing station with barcode scanner and courier boxes" loading="lazy" decoding="async" width="960" height="540">
+            </picture>
+            <figcaption>
+              <strong>Fulfillment &amp; Dispatch Desk</strong>
+              <span>AWB barcode scanning, verification &amp; handover</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Trusted Clients (Consistent Readable Cards) -->
+    <section class="section section-surface" id="customers" aria-labelledby="customers-title">
+      <div class="container">
+        <div class="section-header-split" data-reveal>
+          <div>
+            <span class="section-kicker">Our Key Customers</span>
+            <h2 class="section-title" id="customers-title">Trusted by leading brands &amp; institutions</h2>
+          </div>
+          <p class="section-subtitle">
+            Serving 100+ enterprise manufacturers, automotive leaders, and universities.
+          </p>
+        </div>
+
+        <ul class="clients-logo-grid" data-reveal aria-label="Key corporate and institutional clients of Falcon Couriers">
+          <li class="client-logo-card" title="Atlas Copco">
+            <picture>
+              <source srcset="/static/images/clients/atlas-copco.webp" type="image/webp">
+              <img src="/static/images/clients/atlas-copco.png" alt="Atlas Copco" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="D Y Patil University">
+            <picture>
+              <source srcset="/static/images/clients/dy-patil.webp" type="image/webp">
+              <img src="/static/images/clients/dy-patil.png" alt="D Y Patil University" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Brose — Excellence in Mechatronics">
+            <picture>
+              <source srcset="/static/images/clients/brose.webp" type="image/webp">
+              <img src="/static/images/clients/brose.png" alt="Brose" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Binex">
+            <picture>
+              <source srcset="/static/images/clients/binex.webp" type="image/webp">
+              <img src="/static/images/clients/binex.png" alt="Binex" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Biltz">
+            <picture>
+              <source srcset="/static/images/clients/biltz.webp" type="image/webp">
+              <img src="/static/images/clients/biltz.png" alt="Biltz" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="FORVIA faurecia">
+            <picture>
+              <source srcset="/static/images/clients/forvia-faurecia.webp" type="image/webp">
+              <img src="/static/images/clients/forvia-faurecia.png" alt="FORVIA faurecia" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Chicago Pneumatic">
+            <picture>
+              <source srcset="/static/images/clients/chicago-pneumatic.webp" type="image/webp">
+              <img src="/static/images/clients/chicago-pneumatic.png" alt="Chicago Pneumatic" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Eureka Engineering Enterprises">
+            <picture>
+              <source srcset="/static/images/clients/eureka.webp" type="image/webp">
+              <img src="/static/images/clients/eureka.png" alt="Eureka Engineering Enterprises" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Avcon Controls Pvt. Ltd.">
+            <picture>
+              <source srcset="/static/images/clients/avcon.webp" type="image/webp">
+              <img src="/static/images/clients/avcon.png" alt="Avcon Controls Pvt. Ltd." loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Manas Microsystems Private Limited">
+            <picture>
+              <source srcset="/static/images/clients/manas.webp" type="image/webp">
+              <img src="/static/images/clients/manas.png" alt="Manas Microsystems Pvt. Ltd." loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="BFW (Bharat Fritz Werner)">
+            <picture>
+              <source srcset="/static/images/clients/bfw.webp" type="image/webp">
+              <img src="/static/images/clients/bfw.png" alt="BFW (Bharat Fritz Werner)" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="Timken">
+            <picture>
+              <source srcset="/static/images/clients/timken.webp" type="image/webp">
+              <img src="/static/images/clients/timken.png" alt="Timken" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="GGB">
+            <picture>
+              <source srcset="/static/images/clients/ggb.webp" type="image/webp">
+              <img src="/static/images/clients/ggb.png" alt="GGB" loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="V. R. Coatings Pvt. Ltd.">
+            <picture>
+              <source srcset="/static/images/clients/vr-coatings.webp" type="image/webp">
+              <img src="/static/images/clients/vr-coatings.png" alt="V. R. Coatings Pvt. Ltd." loading="lazy" decoding="async">
+            </picture>
+          </li>
+          <li class="client-logo-card" title="NEA (Neuman &amp; Esser)">
+            <picture>
+              <source srcset="/static/images/clients/nea.webp" type="image/webp">
+              <img src="/static/images/clients/nea.png" alt="NEA (Neuman &amp; Esser)" loading="lazy" decoding="async">
+            </picture>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 6. Deep-Purple Contact Section -->
+    <section class="section" id="contact">
+      <div class="container">
+        <div class="contact-panel contact-panel-rich" data-reveal>
+          <div class="contact-intro">
+            <span class="contact-label">Contact Us</span>
+            <h2>Get in touch with {{ contact.workspace_name }}</h2>
+            <p>
+              Schedule a pickup, request a corporate quotation, or track an active consignment.
+            </p>
+            <div class="contact-cta-row">
+              <a href="/track" class="btn btn-coral">Track Shipment</a>
+              <a href="tel:{{ contact.support_phone }}" class="btn btn-outline-light">Contact Us</a>
+            </div>
+          </div>
+
+          <div class="contact-details-grid">
+            <div class="contact-detail-box">
+              <span class="contact-label">Phone &amp; Support Desk</span>
+              <h3><a href="tel:{{ contact.support_phone }}">{{ contact.support_phone }}</a></h3>
+              <p>24/7 shipment support &amp; pickups</p>
+            </div>
+
+            <div class="contact-detail-box">
+              <span class="contact-label">Email</span>
+              <h3><a href="mailto:{{ contact.support_email }}">{{ contact.support_email }}</a></h3>
+              <p>Quotes, PODs &amp; corporate accounts</p>
+            </div>
+
+            <div class="contact-detail-box">
+              <span class="contact-label">Website</span>
+              <h3><a href="https://falconcouriers.in/" target="_blank" rel="noopener noreferrer">falconcouriers.in</a></h3>
+              <p>Official Falcon Couriers portal</p>
+            </div>
+
+            <div class="contact-detail-box">
+              <span class="contact-label">Head Office Address</span>
+              <p class="contact-address-text">{{ contact.support_address }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <div class="footer-brand-row">
+          <img src="/static/falcon-logo.png" alt="" class="footer-logo" width="44" height="34">
+          <div>
+            <strong>{{ contact.workspace_name }} &middot; Falcon Couriers</strong>
+            <p class="footer-sub">Moving Every Shipment. Delivering Every Promise.</p>
+          </div>
+        </div>
+      </div>
+      <ul class="footer-links">
+        <li><a href="#services">Services</a></li>
+        <li><a href="/about">About Us</a></li>
+        <li><a href="#contact">Contact</a></li>
+        <li><a href="/track">Track a shipment</a></li>
+        <li><a href="/app">Operations login</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <script src="/static/js/public.js?v=15" defer></script>
+</body>
+</html>

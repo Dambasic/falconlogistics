@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>Operations Workspace | Falcon Logistics</title>
+  <link rel="icon" type="image/png" href="/static/falcon-logo.png">
+  <link rel="stylesheet" href="/static/css/styles.css?v=16">
+</head>
+<body>
+  <a href="#ops-main" class="skip-link visually-hidden">Skip to workspace content</a>
+
+  <script id="app-options-json" type="application/json">{{ options | tojson }}</script>
+
+  <!-- Sign-in View -->
+  <section id="auth-view" class="auth-screen" hidden>
+    <div class="auth-card">
+      <div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.25rem;">
+        <img src="/static/falcon-logo.png" alt="Falcon Logistics" class="brand-logo" width="56" height="44">
+        <div>
+          <h1 style="margin: 0; font-size: 1.35rem;">Operations Sign In</h1>
+          <p style="margin: 0; font-size: 0.88rem; color: var(--ink-muted);">Falcon Logistics Team Portal</p>
+        </div>
+      </div>
+
+      <div id="auth-no-users-banner" class="alert alert-warning" style="margin-bottom: 1rem;" hidden>
+        No team accounts exist in this database yet. Run <code>python3 seed.py</code> (or <code>python3 app.py --seed-demo</code>) locally to initialize a demo administrator.
+      </div>
+
+      <div id="auth-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
+
+      <form id="login-form" novalidate>
+        <div class="field">
+          <label for="login-email">Work email <span class="req-mark" aria-hidden="true">*</span></label>
+          <input
+            type="email"
+            id="login-email"
+            name="email"
+            autocomplete="username"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="login-password">Password <span class="req-mark" aria-hidden="true">*</span></label>
+          <div class="password-wrap">
+            <input
+              type="password"
+              id="login-password"
+              name="password"
+              autocomplete="current-password"
+              required
+            >
+            <button
+              type="button"
+              id="login-toggle-pw"
+              class="password-toggle"
+              aria-pressed="false"
+              aria-label="Show password"
+            >
+              Show
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" id="login-submit-btn" class="btn btn-primary" style="width: 100%; margin-top: 0.5rem;">
+          Sign in to workspace
+        </button>
+      </form>
+
+      <div style="display: flex; justify-content: space-between; margin-top: 1.25rem; font-size: 0.9rem;">
+        <a href="/">Public home</a>
+        <a href="/track">Track a shipment</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Protected Operations Workspace -->
+  <div id="workspace-view" class="ops-layout" hidden>
+    <aside id="ops-sidebar" class="ops-sidebar" aria-label="Operations Sidebar">
+      <a class="brand-link" href="/app" aria-label="Falcon Logistics Operations">
+        <img src="/static/falcon-logo.png" alt="" class="brand-logo" width="48" height="38">
+        <span>
+          Falcon Logistics
+          <span class="brand-text-sub">Operations</span>
+        </span>
+      </a>
+
+      <nav aria-label="Workspace sections">
+        <ul class="ops-nav">
+          <li>
+            <button type="button" class="ops-nav-btn" data-nav="overview" aria-current="page">
+              Overview
+            </button>
+          </li>
+          <li>
+            <button type="button" class="ops-nav-btn" data-nav="shipments">
+              Shipments
+            </button>
+          </li>
+          <li id="nav-users-item">
+            <button type="button" class="ops-nav-btn" data-nav="users">
+              Users &amp; team
+            </button>
+          </li>
+          <li id="nav-homepage-item">
+            <button type="button" class="ops-nav-btn" data-nav="homepage">
+              Home Page Settings
+            </button>
+          </li>
+          <li>
+            <button type="button" class="ops-nav-btn" data-nav="settings">
+              Settings
+            </button>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="ops-sidebar-footer">
+        <div class="ops-user-badge">
+          <strong id="sidebar-user-name">Team Member</strong>
+          <span id="sidebar-user-meta">Role · Branch</span>
+        </div>
+        <button type="button" id="logout-btn" class="btn btn-secondary btn-sm" style="width: 100%;">
+          Sign out
+        </button>
+      </div>
+    </aside>
+
+    <div class="ops-main-col">
+      <header class="ops-topbar">
+        <div class="ops-topbar-left">
+          <button
+            type="button"
+            id="ops-mobile-menu-btn"
+            class="btn btn-secondary btn-sm ops-mobile-menu-btn"
+            aria-expanded="false"
+            aria-controls="ops-sidebar"
+          >
+            Menu
+          </button>
+          <span id="topbar-section-title" style="font-weight: 700; color: var(--ink-secondary);">Overview</span>
+        </div>
+
+        <div class="ops-topbar-actions">
+          <button type="button" id="open-scan-btn" class="btn btn-coral btn-sm">
+            Scan AWB
+          </button>
+          <button type="button" id="topbar-create-btn" class="btn btn-primary btn-sm">
+            Create shipment
+          </button>
+          <a href="/track" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">
+            Public tracker
+          </a>
+        </div>
+      </header>
+
+      <main id="ops-main" class="ops-content" tabindex="-1">
+        <!-- Section 1: Overview -->
+        <section id="view-overview" class="ops-section">
+          <div class="page-header-row">
+            <div>
+              <h1 id="overview-greeting">Operations Overview</h1>
+              <p id="overview-date" style="margin: 0.25rem 0 0; color: var(--ink-muted);"></p>
+            </div>
+            <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+              <div>
+                <label for="overview-branch-filter" class="visually-hidden">Filter dashboard by branch</label>
+                <select id="overview-branch-filter" style="min-width: 160px;">
+                  <option value="All">All branches</option>
+                </select>
+              </div>
+              <button type="button" id="overview-create-btn" class="btn btn-primary">
+                Create shipment
+              </button>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Total Shipments</div>
+              <div class="kpi-value" id="kpi-total">0</div>
+            </div>
+            <div class="kpi-card is-accent">
+              <div class="kpi-label">In Motion</div>
+              <div class="kpi-value" id="kpi-in-motion">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Delivered</div>
+              <div class="kpi-value" id="kpi-delivered">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Current-Month Revenue</div>
+              <div class="kpi-value" id="kpi-revenue">₹0</div>
+            </div>
+          </div>
+
+          <div class="dashboard-split">
+            <figure class="panel chart-panel" style="margin: 0;">
+              <div class="panel-header">
+                <div>
+                  <h2>7-Day Shipment Activity</h2>
+                  <p id="chart-total-label" style="margin: 0.2rem 0 0; font-size: 0.86rem; color: var(--ink-muted);"></p>
+                </div>
+                <div class="chart-toggle" role="group" aria-label="Chart metric">
+                  <button type="button" id="chart-mode-count" class="chart-toggle-btn is-active" aria-pressed="true">
+                    Shipments
+                  </button>
+                  <button type="button" id="chart-mode-revenue" class="chart-toggle-btn" aria-pressed="false">
+                    Revenue (₹)
+                  </button>
+                </div>
+              </div>
+              <div id="seven-day-chart" class="svg-chart-wrap" role="img" aria-label="Seven day shipment activity chart"></div>
+              <div id="seven-day-hover-info" class="chart-hover-strip" aria-live="polite">
+                Hover or focus a day to inspect shipments and revenue.
+              </div>
+              <figcaption id="seven-day-figcaption" class="visually-hidden"></figcaption>
+            </figure>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Operational Snapshot</h2>
+                <span style="font-size: 0.85rem; color: var(--ink-muted);">Status &amp; COD mix</span>
+              </div>
+              <div class="snapshot-list" id="snapshot-list"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Recent Shipments</h2>
+              <button type="button" id="overview-view-all-btn" class="btn btn-secondary btn-sm">
+                View all shipments
+              </button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="recent-table-caption" class="table-wrapper">
+              <table class="data-table responsive-stack-table">
+                <caption id="recent-table-caption">Most recently booked consignments</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">AWB</th>
+                    <th scope="col">Recipient</th>
+                    <th scope="col">Route</th>
+                    <th scope="col">Courier</th>
+                    <th scope="col">Booking Date</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="recent-shipments-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 2: Shipments -->
+        <section id="view-shipments" class="ops-section" hidden>
+          <div class="page-header-row">
+            <div>
+              <h1>Shipments</h1>
+              <p id="shipments-count-summary" style="margin: 0.25rem 0 0; color: var(--ink-muted);">Loading shipments...</p>
+            </div>
+            <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
+              <button type="button" id="shipments-create-btn" class="btn btn-primary">Create shipment</button>
+              <button type="button" id="open-bulk-btn" class="btn btn-secondary">Bulk Excel upload</button>
+              <a href="/static/templates/Falcon_Logistics_Shipment_Import_Template.xlsx" download class="btn btn-secondary">
+                Download template
+              </a>
+              <button type="button" id="export-csv-btn" class="btn btn-secondary">Export CSV</button>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-bottom: 1rem;">
+            <search>
+              <form id="shipments-filter-form" class="toolbar">
+                <div class="field" style="flex: 2 1 220px;">
+                  <label for="filter-q">Search AWB, recipient, or route</label>
+                  <input type="search" id="filter-q" placeholder="e.g. FLC-SAMPLE, Pune, Delhi">
+                </div>
+                <div class="field">
+                  <label for="filter-status">Status</label>
+                  <select id="filter-status">
+                    <option value="All">All statuses</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="filter-courier">Courier</label>
+                  <select id="filter-courier">
+                    <option value="All">All couriers</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="filter-date-from">From date</label>
+                  <input type="date" id="filter-date-from">
+                </div>
+                <div class="field">
+                  <label for="filter-date-to">To date</label>
+                  <input type="date" id="filter-date-to">
+                </div>
+                <div class="field" style="max-width: 150px;">
+                  <label for="filter-archived">Records</label>
+                  <select id="filter-archived">
+                    <option value="0">Active</option>
+                    <option value="1">Archived</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-primary">Apply</button>
+                <button type="button" id="filter-reset-btn" class="btn btn-ghost">Reset</button>
+              </form>
+            </search>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="shipments-table-caption" class="table-wrapper">
+            <table class="data-table responsive-stack-table">
+              <caption id="shipments-table-caption">Shipment bookings and operational records</caption>
+              <thead>
+                <tr>
+                  <th scope="col">AWB</th>
+                  <th scope="col">Recipient</th>
+                  <th scope="col">Route</th>
+                  <th scope="col">Courier</th>
+                  <th scope="col">Booking Date</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Charge</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="shipments-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Section 3: Users & Team -->
+        <section id="view-users" class="ops-section" hidden>
+          <div class="page-header-row">
+            <div>
+              <h1>Users &amp; Team</h1>
+              <p style="margin: 0.25rem 0 0; color: var(--ink-muted);">
+                Manage team access, branches, and operational roles.
+              </p>
+            </div>
+            <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+              <label class="checkbox-row">
+                <input type="checkbox" id="users-show-archived">
+                Show archived users
+              </label>
+              <button type="button" id="add-user-btn" class="btn btn-primary">Add team member</button>
+            </div>
+          </div>
+
+          <div id="users-permission-banner" class="alert alert-warning" hidden>
+            Administrator privileges are required to view or manage team accounts.
+          </div>
+
+          <div id="users-table-wrap" tabindex="0" role="region" aria-labelledby="users-table-caption" class="table-wrapper">
+            <table class="data-table responsive-stack-table">
+              <caption id="users-table-caption">Team member directory</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Phone</th>
+                  <th scope="col">Branch</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Section 4: Settings -->
+        <section id="view-settings" class="ops-section" hidden>
+          <div class="page-header-row">
+            <div>
+              <h1>Settings</h1>
+              <p style="margin: 0.25rem 0 0; color: var(--ink-muted);">
+                Workspace contact details, booking defaults, and saved pickup addresses.
+              </p>
+            </div>
+          </div>
+
+          <div class="dashboard-split" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);">
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Workspace &amp; Defaults</h2>
+              </div>
+              <div id="settings-feedback" class="alert" style="margin-bottom: 1rem;" hidden></div>
+              <form id="settings-form" novalidate>
+                <div class="field">
+                  <label for="set-workspace-name">Workspace name <span class="req-mark">*</span></label>
+                  <input type="text" id="set-workspace-name" name="workspace_name" required>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="set-support-email">Support email <span class="req-mark">*</span></label>
+                    <input type="email" id="set-support-email" name="support_email" required>
+                  </div>
+                  <div class="field">
+                    <label for="set-support-phone">Support phone <span class="req-mark">*</span></label>
+                    <input type="tel" id="set-support-phone" name="support_phone" required>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="set-support-address">Support office address <span class="req-mark">*</span></label>
+                  <textarea id="set-support-address" name="support_address" required></textarea>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="set-default-branch">Default branch</label>
+                    <input type="text" id="set-default-branch" name="default_branch" required>
+                  </div>
+                  <div class="field">
+                    <label for="set-awb-copies">AWB print copies (1–10)</label>
+                    <input type="number" id="set-awb-copies" name="awb_print_copies" min="1" max="10" required>
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="set-default-mode">Default shipment mode</label>
+                    <select id="set-default-mode" name="default_mode"></select>
+                  </div>
+                  <div class="field">
+                    <label for="set-default-service">Default service type</label>
+                    <select id="set-default-service" name="default_service"></select>
+                  </div>
+                </div>
+                <button type="submit" id="save-settings-btn" class="btn btn-primary">Save workspace settings</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Saved Pickup Addresses</h2>
+                <button type="button" id="add-pickup-btn" class="btn btn-secondary btn-sm">Add pickup address</button>
+              </div>
+              <div id="pickup-list" style="display: grid; gap: 0.75rem;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 5: Home Page Settings (Admin Only) -->
+        <section id="view-homepage" class="ops-section" hidden>
+          <div class="page-header-row">
+            <div>
+              <h1>Home Page Settings</h1>
+              <p style="margin: 0.25rem 0 0; color: var(--ink-muted);">
+                Change the public hero background image and adjust its opacity.
+              </p>
+            </div>
+            <div class="page-header-actions">
+              <a href="/" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Preview live home page &nearr;</a>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Hero Background Image &amp; Opacity</h2>
+              <button type="button" id="hp-bg-reset-btn" class="btn btn-ghost btn-sm" hidden>Reset to default image</button>
+            </div>
+            <div id="hp-bg-feedback" class="alert" style="margin-bottom: 1rem;" hidden></div>
+            <form id="hp-bg-form" class="hp-bg-layout" novalidate>
+              <div style="display: grid; gap: 1rem;">
+                <div class="field" style="margin-bottom: 0;">
+                  <div class="range-label-row">
+                    <label for="hp-bg-opacity">Background image opacity (0–100%)</label>
+                    <output id="hp-bg-opacity-value" for="hp-bg-opacity" class="range-output-badge">24%</output>
+                  </div>
+                  <input type="range" id="hp-bg-opacity" name="hero_bg_opacity" min="0" max="100" step="1" value="24" class="range-slider">
+                  <span class="field-hint">Lower values keep headline text crisp; raise up to 100% for fuller photographic visibility.</span>
+                </div>
+
+                <div class="field" style="margin-bottom: 0;">
+                  <label for="hp-bg-file">Change hero background image (PNG, JPG, WEBP &middot; max 5 MB)</label>
+                  <input type="file" id="hp-bg-file" name="background_image" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp">
+                  <span class="field-hint" id="hp-bg-file-status">Currently using default Falcon fleet backdrop.</span>
+                </div>
+
+                <div style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+                  <button type="submit" id="hp-bg-save-btn" class="btn btn-primary">Save background &amp; opacity</button>
+                </div>
+              </div>
+
+              <div>
+                <span class="field-label" style="display: block; margin-bottom: 0.45rem;">Live hero backdrop preview</span>
+                <div class="hp-bg-preview-card">
+                  <img id="hp-bg-preview-img" src="/static/images/slides/slide-3-falcon.webp" alt="Hero background preview">
+                  <div class="hp-bg-preview-overlay">
+                    <span class="hero-eyebrow" style="margin-bottom: 0.35rem; font-size: 0.72rem; padding: 0.2rem 0.6rem;">Trusted Since 2007</span>
+                    <strong>Moving Every Shipment. <span style="color: var(--falcon-purple);">Delivering Every Promise.</span></strong>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Dialog: Scan AWB & Quick Rider Status Update -->
+  <dialog id="scan-dialog" class="falcon-dialog dialog-sm" aria-labelledby="scan-dialog-title">
+    <div class="dialog-head">
+      <h1 id="scan-dialog-title">Scan AWB &amp; Quick Update</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="scan-dialog">Close</button>
+    </div>
+    <div class="dialog-body">
+      <p style="margin-top: 0; color: var(--ink-secondary); font-size: 0.92rem;">
+        Scan with your phone camera, snap a barcode photo, or use a USB/Bluetooth scanner to look up a parcel and tap its new status.
+      </p>
+      <form id="scan-form" novalidate>
+        <div class="field">
+          <label for="scan-awb-input">AWB number</label>
+          <input
+            type="text"
+            id="scan-awb-input"
+            placeholder="Scan barcode or enter AWB..."
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            autofocus
+            required
+          >
+        </div>
+        <div style="display: flex; gap: 0.55rem; flex-wrap: wrap;">
+          <button type="submit" class="btn btn-primary">Look up AWB</button>
+          <button type="button" id="scan-camera-btn" class="btn btn-coral">Use camera scanner</button>
+          <button type="button" id="scan-photo-btn" class="btn btn-secondary">Snap barcode photo</button>
+          <input type="file" id="scan-photo-input" accept="image/*" capture="environment" hidden>
+        </div>
+      </form>
+
+      <div id="scan-feedback" class="alert" style="margin-top: 1rem;" hidden></div>
+      <div id="scan-create-offer" style="margin-top: 0.75rem;" hidden>
+        <button type="button" id="scan-create-btn" class="btn btn-coral btn-sm"></button>
+      </div>
+
+      <div id="scan-camera-wrap" style="margin-top: 1rem;" hidden>
+        <div class="scanner-stage">
+          <video id="scan-video" class="scanner-video" playsinline autoplay muted></video>
+          <div class="scanner-reticle" aria-hidden="true"></div>
+        </div>
+        <div style="margin-top: 0.5rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <span style="font-size: 0.85rem; color: var(--ink-muted);" id="scan-camera-status">Camera active — align AWB barcode inside frame</span>
+          <div style="display: flex; gap: 0.45rem; align-items: center;">
+            <button type="button" id="scan-torch-btn" class="btn btn-secondary btn-sm" hidden>Flashlight</button>
+            <button type="button" id="scan-stop-camera-btn" class="btn btn-ghost btn-sm">Stop camera</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Rider Quick Status Card (shown immediately after barcode / AWB scan) -->
+      <div id="scan-result-card" class="scan-result-card" hidden></div>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Shipment Detail & Timeline -->
+  <dialog id="detail-dialog" class="falcon-dialog" aria-labelledby="detail-dialog-title">
+    <div class="dialog-head">
+      <div>
+        <h1 id="detail-dialog-title" class="awb-mono">Shipment Details</h1>
+        <span id="detail-subtitle" style="font-size: 0.86rem; color: var(--ink-muted);"></span>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="detail-dialog">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div id="detail-summary" style="display: grid; gap: 1rem;"></div>
+
+      <div class="form-section-title">Update Status</div>
+      <form id="status-update-form" class="toolbar" style="margin-bottom: 0.5rem;">
+        <div class="field">
+          <label for="detail-new-status">New status</label>
+          <select id="detail-new-status" required></select>
+        </div>
+        <div class="field">
+          <label for="detail-status-location">Location / hub</label>
+          <input type="text" id="detail-status-location" placeholder="e.g. Mumbai Air Gateway">
+        </div>
+        <div class="field" style="flex: 2 1 200px;">
+          <label for="detail-status-note">Milestone note</label>
+          <input type="text" id="detail-status-note" placeholder="Optional tracking note">
+        </div>
+        <button type="submit" id="detail-status-submit" class="btn btn-primary">Record status</button>
+      </form>
+
+      <div class="form-section-title">Status Timeline</div>
+      <div id="detail-journey" class="journey-box"></div>
+      <ol id="detail-timeline" class="timeline-list"></ol>
+
+      <div class="form-section-title">Customer-Visible Receipt Attachment</div>
+      <div class="alert alert-warning" style="margin-bottom: 0.85rem;">
+        Documents attached here are visible on <code>/track</code> to anyone who knows this AWB. Do not attach private internal-only records.
+      </div>
+      <div id="detail-receipt-area"></div>
+    </div>
+    <div class="dialog-foot">
+      <a id="detail-public-link" href="/track" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Open public tracking</a>
+      <button type="button" id="detail-archive-btn" class="btn btn-danger">Archive</button>
+      <button type="button" id="detail-edit-btn" class="btn btn-primary">Edit shipment</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Create / Edit Shipment -->
+  <dialog id="shipment-form-dialog" class="falcon-dialog" aria-labelledby="shipment-form-title">
+    <div class="dialog-head">
+      <h1 id="shipment-form-title">Create Shipment</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="shipment-form-dialog">Close</button>
+    </div>
+    <form id="shipment-form" novalidate>
+      <div class="dialog-body">
+        <div id="shipment-form-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
+
+        <div class="form-grid-3">
+          <div class="field">
+            <label for="sf-awb">AWB number <span class="req-mark">*</span></label>
+            <div style="display: flex; gap: 0.4rem;">
+              <input type="text" id="sf-awb" name="awb" class="awb-mono" required>
+              <button type="button" id="sf-gen-awb" class="btn btn-secondary btn-sm">Auto</button>
+            </div>
+            <span class="field-error" data-error-for="awb" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-booking-date">Booking date <span class="req-mark">*</span></label>
+            <input type="date" id="sf-booking-date" name="booking_date" required>
+            <span class="field-error" data-error-for="booking_date" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-booking-type">Booking type <span class="req-mark">*</span></label>
+            <select id="sf-booking-type" name="booking_type" required></select>
+            <span class="field-error" data-error-for="booking_type" hidden></span>
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="field">
+            <label for="sf-shipment-type">Shipment type</label>
+            <select id="sf-shipment-type" name="shipment_type"></select>
+          </div>
+          <div class="field">
+            <label for="sf-courier">Courier partner <span class="req-mark">*</span></label>
+            <input type="text" id="sf-courier" name="courier_company" list="courier-datalist" required>
+            <datalist id="courier-datalist"></datalist>
+            <span class="field-error" data-error-for="courier_company" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-mode">Mode</label>
+            <select id="sf-mode" name="shipment_mode"></select>
+          </div>
+        </div>
+
+        <div class="form-grid-4 form-grid-2">
+          <div class="field">
+            <label for="sf-content-type">Content type</label>
+            <select id="sf-content-type" name="content_type"></select>
+          </div>
+          <div class="field">
+            <label for="sf-service-type">Service type</label>
+            <select id="sf-service-type" name="service_type"></select>
+          </div>
+          <div class="field">
+            <label for="sf-status">Status</label>
+            <select id="sf-status" name="status"></select>
+          </div>
+          <div class="field">
+            <label for="sf-delivery-date">Delivery date</label>
+            <input type="date" id="sf-delivery-date" name="delivery_date">
+            <span class="field-error" data-error-for="delivery_date" hidden></span>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <fieldset style="border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1rem; margin: 0;">
+            <legend style="font-weight: 700; color: var(--falcon-purple); padding-inline: 0.4rem;">Sender (Consignor)</legend>
+            <div class="field">
+              <label for="sf-pickup-preset">Fill from saved pickup address</label>
+              <select id="sf-pickup-preset">
+                <option value="">Choose saved address (optional)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sf-consignor-name">Sender name <span class="req-mark">*</span></label>
+              <input type="text" id="sf-consignor-name" name="consignor_name" required>
+              <span class="field-error" data-error-for="consignor_name" hidden></span>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="sf-consignor-phone">Phone</label>
+                <input type="tel" id="sf-consignor-phone" name="consignor_phone">
+                <span class="field-error" data-error-for="consignor_phone" hidden></span>
+              </div>
+              <div class="field">
+                <label for="sf-consignor-email">Email</label>
+                <input type="email" id="sf-consignor-email" name="consignor_email">
+                <span class="field-error" data-error-for="consignor_email" hidden></span>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="sf-consignor-city">City</label>
+                <input type="text" id="sf-consignor-city" name="consignor_city">
+                <span class="field-error" data-error-for="consignor_city" hidden></span>
+              </div>
+              <div class="field">
+                <label for="sf-consignor-pincode">Pincode</label>
+                <input type="text" id="sf-consignor-pincode" name="consignor_pincode" inputmode="numeric">
+                <span class="field-error" data-error-for="consignor_pincode" hidden></span>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="sf-consignor-state">State</label>
+                <input type="text" id="sf-consignor-state" name="consignor_state">
+              </div>
+              <div class="field">
+                <label for="sf-consignor-country">Country</label>
+                <input type="text" id="sf-consignor-country" name="consignor_country" value="India">
+              </div>
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <label for="sf-consignor-address">Address</label>
+              <textarea id="sf-consignor-address" name="consignor_address"></textarea>
+            </div>
+          </fieldset>
+
+          <fieldset style="border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 1rem; margin: 0;">
+            <legend style="font-weight: 700; color: var(--falcon-purple); padding-inline: 0.4rem;">Recipient (Consignee)</legend>
+            <div class="field">
+              <label for="sf-receiver-name">Recipient name <span class="req-mark">*</span></label>
+              <input type="text" id="sf-receiver-name" name="receiver_name" required>
+              <span class="field-error" data-error-for="receiver_name" hidden></span>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="sf-receiver-phone">Phone</label>
+                <input type="tel" id="sf-receiver-phone" name="receiver_phone">
+                <span class="field-error" data-error-for="receiver_phone" hidden></span>
+              </div>
+              <div class="field">
+                <label for="sf-receiver-email">Email</label>
+                <input type="email" id="sf-receiver-email" name="receiver_email">
+                <span class="field-error" data-error-for="receiver_email" hidden></span>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="sf-receiver-city">City</label>
+                <input type="text" id="sf-receiver-city" name="receiver_city">
+                <span class="field-error" data-error-for="receiver_city" hidden></span>
+              </div>
+              <div class="field">
+                <label for="sf-receiver-pincode">Pincode</label>
+                <input type="text" id="sf-receiver-pincode" name="receiver_pincode" inputmode="numeric">
+                <span class="field-error" data-error-for="receiver_pincode" hidden></span>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label for="sf-receiver-state">State</label>
+                <input type="text" id="sf-receiver-state" name="receiver_state">
+              </div>
+              <div class="field">
+                <label for="sf-receiver-country">Country</label>
+                <input type="text" id="sf-receiver-country" name="receiver_country" value="India">
+              </div>
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <label for="sf-receiver-address">Address</label>
+              <textarea id="sf-receiver-address" name="receiver_address"></textarea>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="form-section-title">Package, Charge &amp; COD</div>
+        <div class="form-grid-3">
+          <div class="field">
+            <label for="sf-pieces">Pieces <span class="req-mark">*</span></label>
+            <input type="number" id="sf-pieces" name="pieces" min="1" step="1" value="1" required>
+            <span class="field-error" data-error-for="pieces" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-weight">Actual weight (kg) <span class="req-mark">*</span></label>
+            <input type="number" id="sf-weight" name="actual_weight" min="0.01" step="0.01" required>
+            <span class="field-error" data-error-for="actual_weight" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-rate" id="sf-rate-label">Shipment charge (₹) <span class="req-mark">*</span></label>
+            <input type="number" id="sf-rate" name="rate" min="0" step="0.01">
+            <span class="field-error" data-error-for="rate" hidden></span>
+          </div>
+        </div>
+
+        <div class="form-grid-3" style="align-items: end;">
+          <div class="field">
+            <label class="checkbox-row">
+              <input type="checkbox" id="sf-is-cod" name="is_cod">
+              Cash on Delivery (COD)
+            </label>
+          </div>
+          <div class="field" id="sf-cod-amount-wrap" hidden>
+            <label for="sf-cod-amount">COD amount (₹) <span class="req-mark">*</span></label>
+            <input type="number" id="sf-cod-amount" name="cod_amount" min="0.01" step="0.01">
+            <span class="field-error" data-error-for="cod_amount" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-branch">Branch</label>
+            <input type="text" id="sf-branch" name="branch" value="Pune">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="sf-internal-note">Internal operational note (private)</label>
+          <textarea id="sf-internal-note" name="internal_note" placeholder="Visible to team members only"></textarea>
+        </div>
+
+        <div class="form-section-title">Customer-Shareable Receipt Upload</div>
+        <div class="panel" style="background: var(--bg-surface);">
+          <p style="margin: 0 0 0.6rem; font-size: 0.88rem; color: var(--ink-secondary);">
+            Attach a PDF, PNG, JPG, or WEBP receipt (max {{ options.max_receipt_mb }} MB).
+            <strong>Customer-visible:</strong> anyone who knows the AWB can view this receipt on <code>/track</code>.
+          </p>
+          <div class="field" style="margin-bottom: 0.4rem;">
+            <label for="sf-receipt">Upload or replace receipt</label>
+            <input type="file" id="sf-receipt" name="receipt" accept=".pdf,.png,.jpg,.jpeg,.webp">
+            <span id="sf-receipt-selected" class="field-hint"></span>
+            <span class="field-error" data-error-for="receipt" hidden></span>
+          </div>
+          <div id="sf-existing-receipt" style="margin-top: 0.5rem;" hidden></div>
+        </div>
+
+        <div style="margin-top: 1rem;">
+          <button
+            type="button"
+            id="sf-advanced-toggle"
+            class="btn btn-secondary btn-sm"
+            aria-expanded="false"
+            aria-controls="sf-advanced-section"
+          >
+            Show advanced fields
+          </button>
+          <div id="sf-advanced-section" hidden style="margin-top: 0.9rem; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="sf-product-name">Product description</label>
+                <input type="text" id="sf-product-name" name="product_name">
+              </div>
+              <div class="field">
+                <label for="sf-risk-cover">Risk cover</label>
+                <select id="sf-risk-cover" name="risk_cover_type">
+                  <option value="Company">Company</option>
+                  <option value="Client">Client</option>
+                  <option value="No Risk">No Risk</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sf-invoice-val">Invoice value (₹)</label>
+                <input type="number" id="sf-invoice-val" name="invoice_val" min="0" step="0.01">
+              </div>
+            </div>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="sf-length">Length (cm)</label>
+                <input type="number" id="sf-length" name="length" min="0" step="0.1">
+              </div>
+              <div class="field">
+                <label for="sf-width">Width (cm)</label>
+                <input type="number" id="sf-width" name="width" min="0" step="0.1">
+              </div>
+              <div class="field">
+                <label for="sf-height">Height (cm)</label>
+                <input type="number" id="sf-height" name="height" min="0" step="0.1">
+              </div>
+            </div>
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="sf-other-charges">Other charges (₹)</label>
+                <input type="number" id="sf-other-charges" name="other_charges" min="0" step="0.01" value="0">
+              </div>
+              <div class="field">
+                <label for="sf-invoice-no">Invoice number</label>
+                <input type="text" id="sf-invoice-no" name="invoice_no">
+              </div>
+              <div class="field">
+                <label for="sf-eway-bill">E-Way bill number</label>
+                <input type="text" id="sf-eway-bill" name="eway_bill_no">
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="sf-fuel-charge" name="is_fuel_charge_applied">
+              Fuel surcharge applied
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-secondary" data-close-dialog="shipment-form-dialog">Cancel</button>
+        <button type="submit" id="shipment-form-submit" class="btn btn-primary">Save shipment</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Bulk Excel Upload -->
+  <dialog id="bulk-dialog" class="falcon-dialog" aria-labelledby="bulk-dialog-title">
+    <div class="dialog-head">
+      <h1 id="bulk-dialog-title">Bulk Excel Shipment Upload</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="bulk-dialog">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; margin-bottom: 1rem;">
+        <p style="margin: 0; font-size: 0.92rem; color: var(--ink-secondary);">
+          Upload an <code>.xlsx</code> workbook matching the Falcon Logistics template columns. Rows are validated and previewed before saving.
+        </p>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <a href="/static/templates/Falcon_Logistics_Shipment_Import_Template.xlsx" download class="btn btn-secondary btn-sm">Template .xlsx</a>
+          <a href="/static/templates/Falcon_Logistics_Sample_Import.xlsx" download class="btn btn-ghost btn-sm">Sample .xlsx</a>
+        </div>
+      </div>
+
+      <div id="bulk-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop an Excel .xlsx file">
+        <input type="file" id="bulk-file-input" accept=".xlsx" class="visually-hidden">
+        <strong>Drop an .xlsx workbook here, or click to browse</strong>
+        <p id="bulk-file-name" style="margin: 0.35rem 0 0; font-size: 0.88rem; color: var(--ink-muted);">
+          No file selected yet
+        </p>
+      </div>
+
+      <div style="margin-top: 0.85rem; display: flex; gap: 0.75rem; align-items: center;">
+        <button type="button" id="bulk-preview-btn" class="btn btn-primary" disabled>Preview &amp; validate rows</button>
+      </div>
+
+      <div id="bulk-error" class="alert alert-error" style="margin-top: 1rem;" role="alert" hidden></div>
+      <div id="bulk-summary" class="alert alert-info" style="margin-top: 1rem;" hidden></div>
+
+      <div id="bulk-preview-wrap" style="margin-top: 1rem;" hidden>
+        <div tabindex="0" role="region" aria-labelledby="bulk-preview-caption" class="table-wrapper" style="max-height: 320px;">
+          <table class="data-table">
+            <caption id="bulk-preview-caption">Workbook row validation preview</caption>
+            <thead>
+              <tr>
+                <th scope="col">
+                  <input type="checkbox" id="bulk-select-all" aria-label="Select all valid rows">
+                </th>
+                <th scope="col">Row</th>
+                <th scope="col">AWB</th>
+                <th scope="col">Sender</th>
+                <th scope="col">Recipient</th>
+                <th scope="col">Courier</th>
+                <th scope="col">Rate</th>
+                <th scope="col">Validation</th>
+              </tr>
+            </thead>
+            <tbody id="bulk-preview-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-secondary" data-close-dialog="bulk-dialog">Close</button>
+      <button type="button" id="bulk-commit-btn" class="btn btn-primary" disabled>Import selected valid rows</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Add / Edit User -->
+  <dialog id="user-dialog" class="falcon-dialog dialog-sm" aria-labelledby="user-dialog-title">
+    <div class="dialog-head">
+      <h1 id="user-dialog-title">Add Team Member</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="user-dialog">Close</button>
+    </div>
+    <form id="user-form" novalidate>
+      <div class="dialog-body">
+        <div id="user-form-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
+        <div class="alert alert-info" style="margin-bottom: 1rem; font-size: 0.85rem;">
+          Outbound email delivery is not configured. Share the assigned initial password securely with your team member.
+        </div>
+        <div class="field">
+          <label for="uf-name">Full name <span class="req-mark">*</span></label>
+          <input type="text" id="uf-name" name="name" required>
+        </div>
+        <div class="field">
+          <label for="uf-email">Email <span class="req-mark">*</span></label>
+          <input type="email" id="uf-email" name="email" required>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="uf-phone">Phone</label>
+            <input type="tel" id="uf-phone" name="phone">
+          </div>
+          <div class="field">
+            <label for="uf-branch">Branch</label>
+            <input type="text" id="uf-branch" name="branch" value="Pune">
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="uf-role">Role</label>
+            <select id="uf-role" name="role"></select>
+          </div>
+          <div class="field" style="justify-content: flex-end;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="uf-active" name="is_active" checked>
+              Active account
+            </label>
+          </div>
+        </div>
+        <div class="field" style="margin-bottom: 0;">
+          <label for="uf-password" id="uf-password-label">Initial password (8+ characters) <span class="req-mark">*</span></label>
+          <input type="password" id="uf-password" name="password" autocomplete="new-password">
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-secondary" data-close-dialog="user-dialog">Cancel</button>
+        <button type="submit" id="user-form-submit" class="btn btn-primary">Save team member</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Add / Edit Pickup Address -->
+  <dialog id="pickup-dialog" class="falcon-dialog dialog-sm" aria-labelledby="pickup-dialog-title">
+    <div class="dialog-head">
+      <h1 id="pickup-dialog-title">Add Pickup Address</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="pickup-dialog">Close</button>
+    </div>
+    <form id="pickup-form" novalidate>
+      <div class="dialog-body">
+        <div id="pickup-form-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
+        <div class="field">
+          <label for="pf-alias">Alias <span class="req-mark">*</span></label>
+          <input type="text" id="pf-alias" name="alias" placeholder="e.g. Pune Main Hub" required>
+        </div>
+        <div class="field">
+          <label for="pf-address">Street address <span class="req-mark">*</span></label>
+          <textarea id="pf-address" name="address" required></textarea>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="pf-city">City <span class="req-mark">*</span></label>
+            <input type="text" id="pf-city" name="city" required>
+          </div>
+          <div class="field">
+            <label for="pf-state">State <span class="req-mark">*</span></label>
+            <input type="text" id="pf-state" name="state" required>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="pf-pincode">Pincode <span class="req-mark">*</span></label>
+            <input type="text" id="pf-pincode" name="pincode" inputmode="numeric" required>
+          </div>
+          <div class="field">
+            <label for="pf-country">Country</label>
+            <input type="text" id="pf-country" name="country" value="India">
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="pf-default" name="is_default">
+          Set as default pickup address
+        </label>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-secondary" data-close-dialog="pickup-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save address</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Confirmation -->
+  <dialog id="confirm-dialog" class="falcon-dialog dialog-sm" aria-labelledby="confirm-dialog-title">
+    <div class="dialog-head">
+      <h1 id="confirm-dialog-title">Confirm Action</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="confirm-dialog">Close</button>
+    </div>
+    <div class="dialog-body">
+      <p id="confirm-dialog-msg" style="margin: 0;"></p>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-secondary" data-close-dialog="confirm-dialog" autofocus>Cancel</button>
+      <button type="button" id="confirm-dialog-ok" class="btn btn-danger">Confirm</button>
+    </div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <script src="/static/js/vendor/zxing.min.js?v=16" defer></script>
+  <script src="/static/js/stepper.js?v=4" defer></script>
+  <script src="/static/js/app.js?v=16" defer></script>
+</body>
+</html>

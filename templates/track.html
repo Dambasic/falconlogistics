@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Track Shipment | {{ contact.workspace_name }}</title>
+  <link rel="icon" type="image/png" href="/static/falcon-logo.png">
+  <link rel="stylesheet" href="/static/css/styles.css?v=15">
+</head>
+<body class="track-shell">
+  <a href="#track-main" class="skip-link visually-hidden">Skip to tracking lookup</a>
+
+  <header class="track-topbar">
+    <div class="container track-topbar-inner">
+      <a class="brand-link" href="/" aria-label="{{ contact.workspace_name }} Home">
+        <img src="/static/falcon-logo.png" alt="" class="brand-logo" width="54" height="42">
+        <span>{{ contact.workspace_name }}</span>
+      </a>
+      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+        <a href="/" class="btn btn-secondary btn-sm">Back to home</a>
+        <a href="/app" class="btn btn-ghost btn-sm">Operations login</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="track-main" class="track-main" tabindex="-1">
+    <div class="container">
+      <section class="track-hero-card" aria-labelledby="track-heading">
+        <span class="section-kicker">Shipment Tracking</span>
+        <h1 id="track-heading" class="track-title">Track your shipment in real time</h1>
+        <p class="track-lead">
+          Enter your Air Waybill (AWB) number to check current transit status, route, and milestone history.
+        </p>
+
+        <search>
+          <form id="track-form" class="track-search-form" novalidate>
+            <label for="awb-input" class="visually-hidden">AWB number</label>
+            <input
+              type="text"
+              id="awb-input"
+              name="awb"
+              value="{{ initial_awb }}"
+              placeholder="Enter AWB number (e.g. FLC-SAMPLE-1001)"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              required
+              aria-describedby="track-input-error"
+            >
+            <button type="submit" id="track-submit-btn" class="btn btn-primary btn-lg">
+              Track package
+            </button>
+          </form>
+        </search>
+
+        <div id="track-input-error" class="field-error" style="margin-top: 0.5rem;" role="alert" hidden></div>
+        <div id="track-loading" class="alert alert-info" style="margin-top: 1rem;" role="status" hidden>
+          Looking up shipment details...
+        </div>
+        <div id="track-error" class="alert alert-error" style="margin-top: 1rem;" role="alert" hidden></div>
+      </section>
+
+      <section id="track-result" class="track-result" aria-live="polite" hidden>
+        <article class="track-summary-card">
+          <div class="track-summary-header">
+            <div>
+              <span class="meta-label">Air Waybill (AWB)</span>
+              <div id="res-awb" class="awb-mono" style="font-size: 1.45rem;"></div>
+            </div>
+            <span id="res-status" class="status-chip"></span>
+          </div>
+
+          <div class="track-meta-grid">
+            <div>
+              <span class="meta-label">Route</span>
+              <span id="res-route" class="meta-value"></span>
+            </div>
+            <div>
+              <span class="meta-label">Courier Partner</span>
+              <span id="res-courier" class="meta-value"></span>
+            </div>
+            <div>
+              <span class="meta-label">Booking Date</span>
+              <span id="res-booking-date" class="meta-value"></span>
+            </div>
+            <div id="res-delivery-wrap" hidden>
+              <span class="meta-label">Delivery Date</span>
+              <span id="res-delivery-date" class="meta-value"></span>
+            </div>
+          </div>
+        </article>
+
+        <article class="track-timeline-card">
+          <h2 style="margin: 0 0 1rem; font-size: 1.2rem;">Shipment Timeline</h2>
+          <div id="res-journey" class="journey-box"></div>
+          <h3 style="margin: 0 0 0.85rem; font-size: 1rem; color: var(--ink-secondary);">Recorded Activity Log</h3>
+          <ol id="res-timeline" class="timeline-list"></ol>
+        </article>
+
+        <article id="res-receipt-card" class="track-receipt-card" hidden>
+          <h2 style="margin: 0 0 0.4rem; font-size: 1.2rem;">Customer Receipt Attachment</h2>
+          <p id="res-receipt-name" style="margin: 0; color: var(--ink-secondary); font-size: 0.94rem;"></p>
+          <img id="res-receipt-img" class="receipt-preview-img" alt="Attached shipment receipt" hidden>
+          <div>
+            <a id="res-receipt-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+              View receipt
+            </a>
+          </div>
+        </article>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer" style="padding-block: 1.5rem;">
+    <div class="container footer-grid">
+      <span style="font-size: 0.9rem;">
+        Support: <a href="tel:{{ contact.support_phone }}" style="color: #fff;">{{ contact.support_phone }}</a> ·
+        <a href="mailto:{{ contact.support_email }}" style="color: #fff;">{{ contact.support_email }}</a>
+      </span>
+      <a href="/" style="color: var(--falcon-coral); font-weight: 600; text-decoration: none;">Return to {{ contact.workspace_name }} home</a>
+    </div>
+  </footer>
+
+  <script src="/static/js/stepper.js?v=4" defer></script>
+  <script src="/static/js/track.js?v=4" defer></script>
+</body>
+</html>
