@@ -113,10 +113,10 @@ tar -czf backups/receipts_$(date +%F).tar.gz -C instance uploads
 
 ## Showcase Deployment on Vercel
 
-The repository includes `api/index.py`, `vercel.json`, and `.vercelignore` for showcasing on Vercel:
+The repository uses Vercel's zero-configuration Python/Flask layout (`app.py` exporting `app`, `requirements.txt`, and `.vercelignore`):
 
-1. Push the `falcon-logistics` project directory to a GitHub repository.
-2. In Vercel, click **Add New → Project** and import the repository (leave **Framework Preset** as **Other**).
+1. Push this project directory (`falcon-logistics`) to a GitHub repository.
+2. In Vercel, click **Add New → Project** and import the repository (leave **Framework Preset** as **Other** / **Flask**).
 3. Add environment variable `SECRET_KEY` (a 64-character random hex string) under **Project Settings → Environment Variables**.
 4. Deploy. On Vercel cold starts (`VERCEL=1`), the app stores showcase SQLite state in `/tmp/falcon_logistics.db` and seeds sample AWBs (`FLC-SAMPLE-1001` through `FLC-SAMPLE-1007`) automatically so `/`, `/about`, `/track`, and `/app` work immediately.
 

@@ -348,7 +348,7 @@ def test_admin_homepage_background_and_opacity(client):
 
 
 def test_vercel_entrypoint_and_serverless_showcase_boot(tmp_path, monkeypatch):
-    import importlib
+    import app as root_app_module
 
     db_file = tmp_path / "vercel_showcase.db"
     up_dir = tmp_path / "vercel_uploads" / "receipts"
@@ -357,25 +357,13 @@ def test_vercel_entrypoint_and_serverless_showcase_boot(tmp_path, monkeypatch):
     monkeypatch.setenv("UPLOAD_DIR", str(up_dir))
     monkeypatch.setenv("SECRET_KEY", "test-vercel-secret-key")
 
-    from app import create_app
-
-    vercel_app = create_app()
+    assert hasattr(root_app_module, "app")
+    vercel_app = root_app_module.create_app()
     with vercel_app.test_client() as vc:
         assert vc.get("/").status_code == 200
         assert vc.get("/about").status_code == 200
         assert vc.get("/track").status_code == 200
+        assert vc.get("/static/css/styles.css").status_code == 200
         track_res = vc.get("/api/public/track/FLC-SAMPLE-1001")
         assert track_res.status_code == 200
         assert track_res.get_json()["has_receipt"] is True
-
-    api_mod = importlib.import_module("api.index")
-    assert hasattr(api_mod, "app")
-
-    # Simulate Vercel catch-all rewrite passing /api/index?__path=...
-    with api_mod.app.test_client() as vc_wrapped:
-        assert vc_wrapped.get("/api/index?__path=").status_code == 200
-        track_wrapped = vc_wrapped.get("/api/index?__path=track&awb=FLC-SAMPLE-1001")
-        assert track_wrapped.status_code == 200
-        assert "FLC-SAMPLE-1001" in track_wrapped.get_data(as_text=True)
-        css_wrapped = vc_wrapped.get("/api/index?__path=static/css/styles.css&v=16")
-        assert css_wrapped.status_code == 200
