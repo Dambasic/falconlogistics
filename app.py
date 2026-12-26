@@ -93,6 +93,7 @@ def _csv_safe(value: Any) -> str:
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     """Application factory for Falcon Logistics."""
     _load_dotenv(BASE_DIR / ".env")
+    _load_dotenv(BASE_DIR / ".env.local")
 
     app = Flask(
         __name__,

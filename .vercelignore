@@ -6,6 +6,9 @@ __pycache__/
 *.pyc
 *.pyo
 .env
+.env.local
+.neon
+node_modules/
 *.db
 *.db-shm
 *.db-wal
