@@ -371,3 +371,22 @@ def test_vercel_entrypoint_and_serverless_showcase_boot(tmp_path, monkeypatch):
         track_res = vc.get("/api/public/track/FLC-SAMPLE-1001")
         assert track_res.status_code == 200
         assert track_res.get_json()["has_receipt"] is True
+
+        # Remove local container disk files to verify media_blobs DB fallback (Vercel multi-instance)
+        import shutil
+        shutil.rmtree(up_dir, ignore_errors=True)
+        rcpt_res = vc.get("/api/public/track/FLC-SAMPLE-1001/receipt")
+        assert rcpt_res.status_code == 200
+        assert rcpt_res.mimetype == "image/png"
+
+
+def test_postgres_sql_translator():
+    from db import sqlite_to_pg_sql
+
+    sql_ins, ret = sqlite_to_pg_sql("INSERT INTO shipments (awb, notes) VALUES (?, 'what?')")
+    assert ret is True
+    assert sql_ins == "INSERT INTO shipments (awb, notes) VALUES (%s, 'what?') RETURNING id"
+
+    sql_search, ret2 = sqlite_to_pg_sql("SELECT * FROM shipments WHERE awb LIKE ? AND receiver_name LIKE ?")
+    assert ret2 is False
+    assert sql_search == "SELECT * FROM shipments WHERE awb ILIKE %s AND receiver_name ILIKE %s"

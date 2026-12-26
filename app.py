@@ -44,10 +44,14 @@ from db import (
     VALID_SHIPMENT_TYPES,
     VALID_STATUSES,
     VALID_VEHICLE_TYPES,
+    delete_media_blob,
     get_connection,
     init_db,
     is_serverless_env,
+    load_media_blob,
     resolve_db_path,
+    resolve_postgres_dsn,
+    save_media_blob,
     transaction,
     utc_now_iso,
 )
@@ -113,11 +117,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     if not upload_dir.is_absolute():
         upload_dir = BASE_DIR / upload_dir
 
-    db_path = resolve_db_path()
+    pg_dsn = resolve_postgres_dsn() if not (test_config and test_config.get("DATABASE_PATH")) else None
+    db_target: str = pg_dsn if pg_dsn else str(resolve_db_path())
 
     app.config.update(
         SECRET_KEY=secret_key,
-        DATABASE_PATH=str(db_path),
+        DATABASE_PATH=db_target,
         UPLOAD_DIR=str(upload_dir),
         MAX_CONTENT_LENGTH=max_mb * 1024 * 1024,
         MAX_RECEIPT_BYTES=max_mb * 1024 * 1024,
@@ -344,7 +349,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         target_dir: Path,
         prefix: str,
         allow_pdf: bool = True,
-    ) -> tuple[str, str, str, int]:
+    ) -> tuple[str, str, str, int, bytes]:
         """Validate magic bytes & size, persisting upload safely with a UUID name."""
         original = secure_filename(file_storage.filename or "upload")
         ext = Path(original).suffix.lower()
@@ -361,11 +366,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             raise ValueError(f"Unsupported or invalid file. Upload a valid {allowed_label}.")
 
         stored_name = f"{prefix}_{uuid.uuid4().hex}{ext}"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        (target_dir / stored_name).write_bytes(data)
-        return stored_name, original or stored_name, mime, len(data)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            (target_dir / stored_name).write_bytes(data)
+        except OSError:
+            pass
+        return stored_name, original or stored_name, mime, len(data), data
 
-    def _save_receipt_file(file_storage: Any) -> tuple[str, str, str, int]:
+    def _save_receipt_file(file_storage: Any) -> tuple[str, str, str, int, bytes]:
         """Validate and persist uploaded receipt outside static/ using a generated UUID name."""
         return _save_uploaded_media(
             file_storage,
@@ -373,6 +381,37 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             prefix="rcpt",
             allow_pdf=True,
         )
+
+    def _serve_media_response(
+        conn: sqlite3.Connection,
+        directory: str,
+        stored_name: str,
+        *,
+        mimetype: str,
+        disposition: str | None = None,
+        max_age: int | None = None,
+    ) -> Any:
+        safe_stored = Path(stored_name).name
+        target_dir = Path(directory)
+        if (target_dir / safe_stored).is_file():
+            resp = send_from_directory(
+                str(target_dir),
+                safe_stored,
+                mimetype=mimetype,
+                as_attachment=False,
+                max_age=max_age,
+            )
+        else:
+            blob = load_media_blob(conn, safe_stored)
+            if not blob:
+                return None
+            blob_bytes, blob_mime = blob
+            resp = Response(blob_bytes, mimetype=mimetype or blob_mime)
+            if max_age is not None:
+                resp.headers["Cache-Control"] = f"public, max-age={max_age}"
+        if disposition:
+            resp.headers["Content-Disposition"] = disposition
+        return resp
 
     def _delete_media_on_disk(directory: str, stored_name: str | None) -> None:
         if not stored_name:
@@ -499,14 +538,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return render_template("index.html", contact=contact, homepage=homepage)
 
     @app.get("/media/homepage/<path:stored_name>")
-    def serve_homepage_media(stored_name: str) -> Response | tuple[Response, int]:
+    def serve_homepage_media(stored_name: str) -> Any:
         safe_name = Path(stored_name).name
         if safe_name != stored_name or not re.fullmatch(r"hp_[a-f0-9]+\.(png|jpg|jpeg|webp)", safe_name):
             return jsonify({"error": "Media file not found."}), 404
-        target_dir = Path(app.config["HOMEPAGE_MEDIA_DIR"])
-        if not (target_dir / safe_name).is_file():
+        resp = _serve_media_response(
+            get_db(),
+            app.config["HOMEPAGE_MEDIA_DIR"],
+            safe_name,
+            mimetype="",
+            max_age=3600,
+        )
+        if resp is None:
             return jsonify({"error": "Media file not found."}), 404
-        return send_from_directory(target_dir, safe_name, max_age=3600)
+        return resp
 
     @app.get("/about")
     def about_page() -> str:
@@ -701,19 +746,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if row is None or not row["receipt_stored_name"]:
             return jsonify({"error": "Receipt not found for this AWB."}), 404
 
-        safe_stored = Path(row["receipt_stored_name"]).name
-        upload_path = Path(app.config["UPLOAD_DIR"])
-        if not (upload_path / safe_stored).is_file():
-            return jsonify({"error": "Receipt file is unavailable."}), 404
-
-        resp = send_from_directory(
-            str(upload_path),
-            safe_stored,
-            mimetype=row["receipt_mime_type"] or "application/octet-stream",
-            as_attachment=False,
-        )
         safe_dl = secure_filename(row["receipt_original_name"] or f"{cleaned_awb}-receipt")
-        resp.headers["Content-Disposition"] = f'inline; filename="{safe_dl}"'
+        resp = _serve_media_response(
+            get_db(),
+            app.config["UPLOAD_DIR"],
+            row["receipt_stored_name"],
+            mimetype=row["receipt_mime_type"] or "application/octet-stream",
+            disposition=f'inline; filename="{safe_dl}"',
+        )
+        if resp is None:
+            return jsonify({"error": "Receipt file is unavailable."}), 404
         return resp
 
     # ---------- Dashboard Aggregates ----------
@@ -977,7 +1019,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             errors["awb"] = f"AWB '{data['awb']}' already exists."
 
         receipt_file = request.files.get("receipt") if not request.is_json else None
-        receipt_meta: tuple[str, str, str, int] | None = None
+        receipt_meta: tuple[str, str, str, int, bytes] | None = None
         if receipt_file and receipt_file.filename:
             if not errors:
                 try:
@@ -992,10 +1034,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         user = get_current_user()
         now = utc_now_iso()
-        stored_name, orig_name, mime_type, size_bytes = receipt_meta if receipt_meta else (None, None, None, None)
+        stored_name, orig_name, mime_type, size_bytes, raw_bytes = receipt_meta if receipt_meta else (None, None, None, None, None)
 
         try:
             with transaction(conn):
+                if stored_name and mime_type and raw_bytes is not None:
+                    save_media_blob(conn, stored_name, mime_type, raw_bytes)
                 cur = conn.execute(
                     """
                     INSERT INTO shipments (
@@ -1084,7 +1128,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         receipt_file = request.files.get("receipt") if not request.is_json else None
         remove_receipt = clean_str(payload.get("remove_receipt")) == "1"
-        new_receipt_meta: tuple[str, str, str, int] | None = None
+        new_receipt_meta: tuple[str, str, str, int, bytes] | None = None
         if receipt_file and receipt_file.filename:
             if not errors:
                 try:
@@ -1101,8 +1145,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         now = utc_now_iso()
         old_stored = existing["receipt_stored_name"]
 
+        new_raw_bytes: bytes | None = None
         if new_receipt_meta:
-            stored_name, orig_name, mime_type, size_bytes = new_receipt_meta
+            stored_name, orig_name, mime_type, size_bytes, new_raw_bytes = new_receipt_meta
             uploaded_at = now
         elif remove_receipt:
             stored_name = orig_name = mime_type = size_bytes = uploaded_at = None
@@ -1120,6 +1165,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         try:
             with transaction(conn):
+                if new_raw_bytes is not None and stored_name and mime_type:
+                    save_media_blob(conn, stored_name, mime_type, new_raw_bytes)
+                if (new_receipt_meta or remove_receipt) and old_stored and old_stored != stored_name:
+                    delete_media_blob(conn, old_stored)
                 conn.execute(
                     """
                     UPDATE shipments SET
@@ -1233,7 +1282,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return jsonify({"error": "Select a PNG, JPG, WEBP, or PDF receipt file."}), 400
 
         try:
-            stored_name, orig_name, mime_type, size_bytes = _save_receipt_file(file_storage)
+            stored_name, orig_name, mime_type, size_bytes, raw_bytes = _save_receipt_file(file_storage)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
@@ -1241,6 +1290,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         old_stored = existing["receipt_stored_name"]
         try:
             with transaction(conn):
+                save_media_blob(conn, stored_name, mime_type, raw_bytes)
+                if old_stored and old_stored != stored_name:
+                    delete_media_blob(conn, old_stored)
                 conn.execute(
                     """
                     UPDATE shipments
@@ -1271,6 +1323,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         old_stored = existing["receipt_stored_name"]
         now = utc_now_iso()
         with transaction(conn):
+            delete_media_blob(conn, old_stored)
             conn.execute(
                 """
                 UPDATE shipments
@@ -1294,19 +1347,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if row is None or not row["receipt_stored_name"]:
             return jsonify({"error": "Receipt not found."}), 404
 
-        safe_stored = Path(row["receipt_stored_name"]).name
-        upload_path = Path(app.config["UPLOAD_DIR"])
-        if not (upload_path / safe_stored).is_file():
-            return jsonify({"error": "Receipt file is unavailable."}), 404
-
-        resp = send_from_directory(
-            str(upload_path),
-            safe_stored,
-            mimetype=row["receipt_mime_type"] or "application/octet-stream",
-            as_attachment=False,
-        )
         safe_dl = secure_filename(row["receipt_original_name"] or f"shipment-{shipment_id}-receipt")
-        resp.headers["Content-Disposition"] = f'inline; filename="{safe_dl}"'
+        resp = _serve_media_response(
+            get_db(),
+            app.config["UPLOAD_DIR"],
+            row["receipt_stored_name"],
+            mimetype=row["receipt_mime_type"] or "application/octet-stream",
+            disposition=f'inline; filename="{safe_dl}"',
+        )
+        if resp is None:
+            return jsonify({"error": "Receipt file is unavailable."}), 404
         return resp
 
     @app.post("/api/shipments/<int:shipment_id>/archive")
@@ -1714,11 +1764,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         new_stored = old_stored
         uploaded_new: str | None = None
+        uploaded_mime: str | None = None
+        uploaded_bytes: bytes | None = None
         if reset_image:
             new_stored = None
         elif bg_file and bg_file.filename:
             try:
-                uploaded_new, _, _, _ = _save_uploaded_media(
+                uploaded_new, _, uploaded_mime, _, uploaded_bytes = _save_uploaded_media(
                     bg_file,
                     target_dir=Path(app.config["HOMEPAGE_MEDIA_DIR"]),
                     prefix="hp",
@@ -1731,6 +1783,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         now = utc_now_iso()
         try:
             with transaction(conn):
+                if uploaded_new and uploaded_mime and uploaded_bytes is not None:
+                    save_media_blob(conn, uploaded_new, uploaded_mime, uploaded_bytes)
+                if old_stored and old_stored != new_stored:
+                    delete_media_blob(conn, old_stored)
                 conn.execute(
                     "UPDATE settings SET hero_bg_opacity = ?, hero_bg_stored_name = ?, updated_at = ? WHERE id = 1",
                     (opacity_val, new_stored, now),

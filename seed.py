@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -10,15 +11,13 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from werkzeug.security import generate_password_hash
 
-from db import BASE_DIR, get_connection, init_db, is_serverless_env, transaction, utc_now_iso
+from db import BASE_DIR, get_connection, init_db, is_serverless_env, save_media_blob, transaction, utc_now_iso
 from excel_import import generate_sample_workbook, generate_template_workbook
 
 
-def _create_sample_receipt_image(upload_dir: Path) -> tuple[str, int]:
-    """Create a synthetic sample receipt PNG in the protected upload directory."""
-    upload_dir.mkdir(parents=True, exist_ok=True)
+def _create_sample_receipt_image(upload_dir: Path) -> tuple[str, int, bytes]:
+    """Create a synthetic sample receipt PNG in the protected upload directory and return bytes."""
     stored_name = f"sample_{uuid.uuid4().hex}.png"
-    target = upload_dir / stored_name
 
     img = Image.new("RGB", (680, 420), (252, 251, 255))
     draw = ImageDraw.Draw(img)
@@ -40,8 +39,16 @@ def _create_sample_receipt_image(upload_dir: Path) -> tuple[str, int]:
         y += 36
     draw.rectangle([44, 348, 280, 382], fill=(251, 150, 98))
     draw.text((58, 358), "CUSTOMER-VISIBLE COPY", fill=(24, 22, 43))
-    img.save(target, "PNG")
-    return stored_name, target.stat().st_size
+
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    png_bytes = buf.getvalue()
+    try:
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        (upload_dir / stored_name).write_bytes(png_bytes)
+    except OSError:
+        pass
+    return stored_name, len(png_bytes), png_bytes
 
 
 def ensure_excel_templates() -> None:
@@ -419,10 +426,11 @@ def seed_demo_data(db_path: str | Path | None = None, upload_dir: str | Path | N
                 size_bytes = None
                 uploaded_at = None
                 if item.get("with_receipt"):
-                    stored_name, size_bytes = _create_sample_receipt_image(resolved_upload)
+                    stored_name, size_bytes, png_bytes = _create_sample_receipt_image(resolved_upload)
                     orig_name = "sample-receipt-FLC-SAMPLE-1001.png"
                     mime_type = "image/png"
                     uploaded_at = now
+                    save_media_blob(conn, stored_name, mime_type, png_bytes)
 
                 cur = conn.execute(
                     """
