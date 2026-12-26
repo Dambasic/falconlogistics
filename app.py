@@ -23,10 +23,12 @@ from flask import (
     jsonify,
     render_template,
     request,
+    send_file,
     send_from_directory,
     session,
 )
 from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
@@ -93,6 +95,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         static_folder=str(BASE_DIR / "static"),
         template_folder=str(BASE_DIR / "templates"),
     )
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     is_vercel = is_serverless_env()
     is_prod = os.environ.get("FLASK_ENV", "development").lower() == "production"
@@ -542,7 +545,37 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def favicon() -> Response:
         return send_from_directory(app.static_folder, "falcon-logo.png", mimetype="image/png")
 
+    @app.get("/download/falcon-logistics.apk")
+    def download_android_apk() -> Response | tuple[Response, int]:
+        apk_path = BASE_DIR / "falcon-logistics.apk"
+        if not apk_path.is_file():
+            return jsonify({"error": "Android APK has not been built on this host."}), 404
+        return send_file(
+            apk_path,
+            mimetype="application/vnd.android.package-archive",
+            as_attachment=True,
+            download_name="falcon-logistics.apk",
+        )
+
     # ---------- Health & Auth API ----------
+
+    @app.get("/api/options")
+    @login_required
+    def api_options() -> tuple[Response, int]:
+        return jsonify(
+            {
+                "booking_types": list(VALID_BOOKING_TYPES),
+                "shipment_types": list(VALID_SHIPMENT_TYPES),
+                "shipment_modes": list(VALID_SHIPMENT_MODES),
+                "content_types": list(VALID_CONTENT_TYPES),
+                "service_types": list(VALID_SERVICE_TYPES),
+                "statuses": list(VALID_STATUSES),
+                "couriers": list(COURIER_PARTNERS),
+                "risk_cover_types": list(VALID_RISK_COVER_TYPES),
+                "vehicle_types": list(VALID_VEHICLE_TYPES),
+                "roles": list(VALID_ROLES),
+            }
+        ), 200
 
     @app.get("/api/health")
     def health_check() -> tuple[Response, int]:
@@ -1809,6 +1842,7 @@ if __name__ == "__main__":
             f"{summary['shipments_created']} synthetic sample shipment(s) added."
         )
     else:
+        host = os.environ.get("HOST", "0.0.0.0")
         port = int(os.environ.get("PORT", "5050"))
         debug = os.environ.get("FLASK_ENV", "development") != "production"
-        app.run(host="127.0.0.1", port=port, debug=debug)
+        app.run(host=host, port=port, debug=debug)

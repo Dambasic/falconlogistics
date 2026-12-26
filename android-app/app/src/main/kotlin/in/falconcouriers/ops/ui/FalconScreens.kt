@@ -1,0 +1,1820 @@
+package `in`.falconcouriers.ops.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.Bitmap
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import `in`.falconcouriers.ops.R
+import `in`.falconcouriers.ops.data.AppOptions
+import `in`.falconcouriers.ops.data.CreateShipmentDraft
+import `in`.falconcouriers.ops.data.FalconApiClient
+import `in`.falconcouriers.ops.data.ShipmentDetail
+import `in`.falconcouriers.ops.data.ShipmentSummary
+import `in`.falconcouriers.ops.ui.theme.FalconAmber
+import `in`.falconcouriers.ops.ui.theme.FalconAmberBg
+import `in`.falconcouriers.ops.ui.theme.FalconBg
+import `in`.falconcouriers.ops.ui.theme.FalconBorder
+import `in`.falconcouriers.ops.ui.theme.FalconCoral
+import `in`.falconcouriers.ops.ui.theme.FalconGreen
+import `in`.falconcouriers.ops.ui.theme.FalconGreenBg
+import `in`.falconcouriers.ops.ui.theme.FalconInk
+import `in`.falconcouriers.ops.ui.theme.FalconMuted
+import `in`.falconcouriers.ops.ui.theme.FalconPurple
+import `in`.falconcouriers.ops.ui.theme.FalconRed
+import `in`.falconcouriers.ops.ui.theme.FalconRedBg
+import `in`.falconcouriers.ops.ui.theme.FalconSurface
+import java.io.File
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun FalconRootApp(vm: FalconViewModel) {
+  val state by vm.ui.collectAsState()
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+
+  LaunchedEffect(state.toastMessage) {
+    state.toastMessage?.let { msg ->
+      Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+      vm.clearToast()
+    }
+  }
+
+  DisposableEffect(lifecycleOwner, state.user) {
+    val obs = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME && state.user != null) {
+        vm.refreshWorkspaceData(silent = true)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(obs)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+  }
+
+  if (state.initializing) {
+    Box(modifier = Modifier.fillMaxSize().background(FalconBg), contentAlignment = Alignment.Center) {
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(
+          painter = painterResource(R.drawable.falcon_logo),
+          contentDescription = "Falcon Logistics",
+          modifier = Modifier.size(84.dp),
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        CircularProgressIndicator(color = FalconPurple)
+        Spacer(modifier = Modifier.height(10.dp))
+        Text("Syncing with Falcon Logistics...", color = FalconMuted, fontSize = 13.sp)
+      }
+    }
+    return
+  }
+
+  if (state.user == null) {
+    AuthAndTrackScreen(state = state, vm = vm)
+  } else {
+    WorkspaceScaffold(state = state, vm = vm)
+  }
+
+  state.selectedShipment?.let { detail ->
+    ShipmentDetailDialog(
+      shipment = detail,
+      canWrite = state.user?.canWrite == true,
+      statuses = state.options.statuses,
+      serverUrl = state.serverUrl,
+      isGeneratingPdf = state.isGeneratingPdf,
+      onDismiss = { vm.closeShipmentDetail() },
+      onEdit = { vm.openEditShipment(detail) },
+      onUpdateStatus = { newStatus, loc, note ->
+        vm.updateShipmentStatus(detail.id, newStatus, loc, note)
+      },
+      onUploadReceipt = { uri ->
+        vm.uploadReceiptFromUri(detail.id, uri, context)
+      },
+      onOpenInvoice = { vm.exportShipmentDocument(detail, DocumentKind.INVOICE) },
+      onOpenBillT = { vm.exportShipmentDocument(detail, DocumentKind.BILLT) },
+    )
+  }
+
+  state.previewPdfArtifact?.let { artifact ->
+    PdfPreviewDialog(
+      artifact = artifact,
+      onDismiss = { vm.closePdfPreview() },
+    )
+  }
+
+  if (state.showCreateSheet) {
+    key(state.editingShipment?.id ?: -1) {
+      ShipmentFormDialog(
+        existing = state.editingShipment,
+        options = state.options,
+        defaultBranch = state.user?.branch ?: "Pune",
+        onDismiss = { vm.closeCreateShipment() },
+        onSave = { draft -> vm.saveShipment(state.editingShipment?.id, draft) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun AuthAndTrackScreen(state: FalconUiState, vm: FalconViewModel) {
+  var email by remember { mutableStateOf("admin@falconlogistics.local") }
+  var password by remember { mutableStateOf("") }
+  var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
+  var showServerConfig by remember { mutableStateOf(false) }
+  var trackAwb by remember { mutableStateOf("") }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(FalconBg)
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 20.dp, vertical = 28.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+  ) {
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, FalconBorder),
+        modifier = Modifier.size(62.dp),
+      ) {
+        Image(
+          painter = painterResource(R.drawable.falcon_logo),
+          contentDescription = "Falcon Logistics",
+          modifier = Modifier.padding(6.dp),
+          contentScale = ContentScale.Fit,
+        )
+      }
+      Column {
+        Text("Falcon Logistics", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = FalconPurple)
+        Text("Mobile Operations & Scanner", fontSize = 13.sp, color = FalconMuted)
+      }
+    }
+
+    // Sign-in card
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = Color.White,
+      border = BorderStroke(1.dp, FalconBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Team Sign-In", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = FalconInk)
+        Text(
+          "Sign in with your Falcon team credentials. All bookings, scans, and POD receipts stay synced with the website.",
+          fontSize = 12.sp,
+          color = FalconMuted,
+        )
+
+        OutlinedTextField(
+          value = email,
+          onValueChange = { email = it },
+          label = { Text("Email address") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+        )
+
+        OutlinedTextField(
+          value = password,
+          onValueChange = { password = it },
+          label = { Text("Password") },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+          modifier = Modifier.fillMaxWidth(),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { vm.login(email, password) }),
+        )
+
+        state.authError?.let { err ->
+          Surface(color = FalconRedBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(err, color = FalconRed, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+          }
+        }
+
+        Button(
+          onClick = { vm.login(email, password) },
+          enabled = !state.isSigningIn,
+          modifier = Modifier.fillMaxWidth().height(48.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          if (state.isSigningIn) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+          }
+          Text("Sign in to Operations", fontWeight = FontWeight.Bold)
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            "Server: ${state.serverUrl}",
+            fontSize = 11.sp,
+            color = FalconMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedButton(
+            onClick = { showServerConfig = !showServerConfig },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+          ) {
+            Text(if (showServerConfig) "Hide Server" else "Change Server", fontSize = 11.sp)
+          }
+        }
+
+        if (showServerConfig) {
+          HorizontalDivider(color = FalconBorder)
+          OutlinedTextField(
+            value = serverInput,
+            onValueChange = { serverInput = it },
+            label = { Text("Website / Backend URL") },
+            placeholder = { Text("http://192.168.1.100:5050 or https://...") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            OutlinedButton(onClick = {
+              serverInput = FalconApiClient.DEFAULT_LAN_URL
+              vm.updateServerUrl(serverInput)
+            }) {
+              Text("Wi-Fi LAN (5050)", fontSize = 11.sp)
+            }
+            OutlinedButton(onClick = {
+              serverInput = FalconApiClient.EMULATOR_URL
+              vm.updateServerUrl(serverInput)
+            }) {
+              Text("Emulator (10.0.2.2)", fontSize = 11.sp)
+            }
+            Button(
+              onClick = { vm.updateServerUrl(serverInput) },
+              colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+            ) {
+              Text("Save & Test", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+          if (state.serverStatusText.isNotBlank()) {
+            Text(
+              state.serverStatusText,
+              fontSize = 12.sp,
+              color = if (state.serverReachable == true) FalconGreen else FalconRed,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+    }
+
+    // Quick public tracking card
+    Surface(
+      shape = RoundedCornerShape(18.dp),
+      color = FalconSurface,
+      border = BorderStroke(1.dp, FalconBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Quick Customer Tracking", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = FalconInk)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          OutlinedTextField(
+            value = trackAwb,
+            onValueChange = { trackAwb = it },
+            label = { Text("Enter AWB") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { vm.lookupPublicTrack(trackAwb) }),
+          )
+          Button(
+            onClick = { vm.lookupPublicTrack(trackAwb) },
+            enabled = !state.isPublicTracking,
+            colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+            modifier = Modifier.height(52.dp),
+          ) {
+            Text("Track", fontWeight = FontWeight.Bold)
+          }
+        }
+        state.publicTrackError?.let { err ->
+          Text(err, color = FalconRed, fontSize = 12.sp)
+        }
+        state.publicTrackResult?.let { tr ->
+          Surface(color = Color.White, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(tr.awb, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                StatusBadgeChip(tr.status)
+              }
+              Text("${tr.origin} → ${tr.destination} · ${tr.courierCompany}", fontSize = 13.sp, color = FalconMuted)
+              tr.events.forEach { ev ->
+                Text("• ${ev.status} (${ev.location.ifBlank { "Hub" }}) — ${ev.note}", fontSize = 12.sp)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkspaceScaffold(state: FalconUiState, vm: FalconViewModel) {
+  Scaffold(
+    containerColor = FalconBg,
+    topBar = {
+      TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White),
+        title = {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Image(
+              painter = painterResource(R.drawable.falcon_logo),
+              contentDescription = null,
+              modifier = Modifier.size(34.dp),
+              contentScale = ContentScale.Fit,
+            )
+            Column {
+              Text("Falcon Logistics", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = FalconPurple)
+              val sub = state.lastSyncedLabel.ifBlank { state.serverUrl }
+              Text(
+                sub,
+                fontSize = 11.sp,
+                color = if (state.serverReachable == false) FalconRed else FalconGreen,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        },
+        actions = {
+          OutlinedButton(
+            onClick = { vm.setTab(AppTab.SCAN) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            border = BorderStroke(1.dp, FalconCoral),
+          ) {
+            Text("Scan", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FalconInk)
+          }
+          IconButton(onClick = { vm.refreshWorkspaceData() }) {
+            if (state.isSyncing) {
+              CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = FalconPurple)
+            } else {
+              Icon(Icons.Default.Refresh, contentDescription = "Sync now", tint = FalconPurple)
+            }
+          }
+        },
+      )
+    },
+    bottomBar = {
+      NavigationBar(containerColor = Color.White) {
+        val navColors = NavigationBarItemDefaults.colors(
+          selectedIconColor = FalconPurple,
+          selectedTextColor = FalconPurple,
+          indicatorColor = FalconSurface,
+        )
+        NavigationBarItem(
+          selected = state.activeTab == AppTab.OVERVIEW,
+          onClick = { vm.setTab(AppTab.OVERVIEW) },
+          icon = { Icon(Icons.Default.Home, contentDescription = null) },
+          label = { Text("Overview") },
+          colors = navColors,
+        )
+        NavigationBarItem(
+          selected = state.activeTab == AppTab.SHIPMENTS,
+          onClick = { vm.setTab(AppTab.SHIPMENTS) },
+          icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+          label = { Text("Shipments") },
+          colors = navColors,
+        )
+        NavigationBarItem(
+          selected = state.activeTab == AppTab.SCAN,
+          onClick = { vm.setTab(AppTab.SCAN) },
+          icon = { Icon(Icons.Default.Search, contentDescription = null) },
+          label = { Text("Scan AWB") },
+          colors = navColors,
+        )
+        NavigationBarItem(
+          selected = state.activeTab == AppTab.SETTINGS,
+          onClick = { vm.setTab(AppTab.SETTINGS) },
+          icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+          label = { Text("Settings") },
+          colors = navColors,
+        )
+      }
+    },
+    floatingActionButton = {
+      if (state.activeTab == AppTab.SHIPMENTS && state.user?.canWrite == true) {
+        FloatingActionButton(
+          onClick = { vm.openCreateShipment() },
+          containerColor = FalconPurple,
+          contentColor = Color.White,
+        ) {
+          Icon(Icons.Default.Add, contentDescription = "Create shipment")
+        }
+      }
+    },
+  ) { innerPadding ->
+    Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
+      when (state.activeTab) {
+        AppTab.OVERVIEW -> OverviewTab(state = state, vm = vm)
+        AppTab.SHIPMENTS -> ShipmentsTab(state = state, vm = vm)
+        AppTab.SCAN -> ScanAwbTab(state = state, vm = vm)
+        AppTab.SETTINGS -> SettingsTab(state = state, vm = vm)
+      }
+    }
+  }
+}
+
+@Composable
+private fun OverviewTab(state: FalconUiState, vm: FalconViewModel) {
+  val dash = state.dashboard
+  val user = state.user
+  LazyColumn(
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    item {
+      Column {
+        Text("Hello, ${user?.name ?: "Team"}", fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = FalconInk)
+        Text("${user?.branch ?: "Pune"} Branch · Live Website Sync", fontSize = 13.sp, color = FalconMuted)
+      }
+    }
+
+    item {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+          onClick = { vm.setTab(AppTab.SCAN) },
+          modifier = Modifier.weight(1f).height(46.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Text("Scan AWB", fontWeight = FontWeight.Bold)
+        }
+        if (user?.canWrite == true) {
+          Button(
+            onClick = { vm.openCreateShipment() },
+            modifier = Modifier.weight(1f).height(46.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Text("+ Create", fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+
+    item {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        KpiCard("Total Shipments", "${dash?.totalShipments ?: 0}", Modifier.weight(1f))
+        KpiCard("In Motion", "${dash?.inMotion ?: 0}", Modifier.weight(1f), highlight = FalconCoral)
+      }
+    }
+
+    item {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        KpiCard("Delivered", "${dash?.delivered ?: 0}", Modifier.weight(1f), highlight = FalconGreen)
+        KpiCard("Month Revenue", formatRupees(dash?.monthRevenue), Modifier.weight(1f))
+      }
+    }
+
+    item {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = FalconSurface,
+        border = BorderStroke(1.dp, FalconBorder),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column {
+            Text("Open COD to Collect", fontSize = 12.sp, color = FalconMuted)
+            Text(formatRupees(dash?.openCod), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = FalconPurple)
+          }
+          Column(horizontalAlignment = Alignment.End) {
+            Text("Total Parcel Weight", fontSize = 12.sp, color = FalconMuted)
+            Text(
+              String.format(Locale.US, "%.2f kg", dash?.totalWeightKg ?: 0.0),
+              fontSize = 17.sp,
+              fontWeight = FontWeight.Bold,
+              color = FalconInk,
+            )
+          }
+        }
+      }
+    }
+
+    item {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("Recent Shipments", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        OutlinedButton(onClick = { vm.setTab(AppTab.SHIPMENTS) }) {
+          Text("View All", fontSize = 12.sp)
+        }
+      }
+    }
+
+    val recent = dash?.recentShipments.orEmpty()
+    if (recent.isEmpty()) {
+      item {
+        Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder), modifier = Modifier.fillMaxWidth()) {
+          Text("No shipments recorded yet.", color = FalconMuted, modifier = Modifier.padding(18.dp))
+        }
+      }
+    } else {
+      items(recent, key = { it.id }) { s ->
+        ShipmentListCard(s = s, onClick = { vm.openShipmentDetail(s.id) })
+      }
+    }
+  }
+}
+
+@Composable
+private fun KpiCard(label: String, value: String, modifier: Modifier = Modifier, highlight: Color = FalconPurple) {
+  Surface(
+    modifier = modifier,
+    shape = RoundedCornerShape(14.dp),
+    color = Color.White,
+    border = BorderStroke(1.dp, FalconBorder),
+  ) {
+    Column(modifier = Modifier.padding(14.dp)) {
+      Box(modifier = Modifier.width(28.dp).height(3.dp).background(highlight, RoundedCornerShape(2.dp)))
+      Spacer(modifier = Modifier.height(8.dp))
+      Text(label, fontSize = 12.sp, color = FalconMuted)
+      Text(value, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = FalconInk)
+    }
+  }
+}
+
+@Composable
+private fun ShipmentsTab(state: FalconUiState, vm: FalconViewModel) {
+  var localQuery by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
+  val statuses = listOf("") + state.options.statuses
+
+  Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedTextField(
+        value = localQuery,
+        onValueChange = {
+          localQuery = it
+          vm.setSearchQuery(it)
+        },
+        placeholder = { Text("Search AWB, recipient, city...") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        trailingIcon = {
+          if (localQuery.isNotBlank()) {
+            IconButton(onClick = {
+              localQuery = ""
+              vm.setSearchQuery("")
+            }) {
+              Icon(Icons.Default.Close, contentDescription = "Clear search")
+            }
+          }
+        },
+      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        statuses.forEach { st ->
+          val selected = state.statusFilter == st
+          FilterChip(
+            selected = selected,
+            onClick = { vm.setStatusFilter(st) },
+            label = { Text(if (st.isEmpty()) "All" else st, fontSize = 12.sp) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = FalconPurple,
+              selectedLabelColor = Color.White,
+            ),
+          )
+        }
+      }
+    }
+
+    if (state.shipments.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text("No matching shipments found.", color = FalconMuted)
+      }
+    } else {
+      LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 84.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        items(state.shipments, key = { it.id }) { s ->
+          ShipmentListCard(s = s, onClick = { vm.openShipmentDetail(s.id) })
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShipmentListCard(s: ShipmentSummary, onClick: () -> Unit) {
+  Surface(
+    modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    shape = RoundedCornerShape(14.dp),
+    color = Color.White,
+    border = BorderStroke(1.dp, FalconBorder),
+  ) {
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(s.awb, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = FalconPurple)
+        StatusBadgeChip(s.status)
+      }
+      Text(s.receiverName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = FalconInk)
+      Text(s.route, fontSize = 12.sp, color = FalconMuted)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        val meta = buildString {
+          append(s.courierCompany)
+          append(" · ")
+          append(s.bookingDate)
+          if (s.vehicleNumber.isNotBlank()) {
+            append(" · Truck ")
+            append(s.vehicleNumber)
+          }
+        }
+        Text(meta, fontSize = 11.sp, color = FalconMuted, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (s.rate != null) {
+          Text(formatRupees(s.rate), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FalconInk)
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScanAwbTab(state: FalconUiState, vm: FalconViewModel) {
+  var awbInput by remember { mutableStateOf("") }
+  var cameraActive by remember { mutableStateOf(false) }
+  var statusNote by remember { mutableStateOf("") }
+  var statusLocation by remember { mutableStateOf(state.user?.branch ?: "Pune") }
+  val context = LocalContext.current
+
+  var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+  val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+    val detail = state.scannedShipment
+    val uri = pendingCameraUri
+    if (saved && detail != null && uri != null) {
+      vm.uploadReceiptFromUri(detail.id, uri, context)
+    }
+  }
+  val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val detail = state.scannedShipment
+    if (uri != null && detail != null) {
+      vm.uploadReceiptFromUri(detail.id, uri, context)
+    }
+  }
+
+  Column(
+    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    CameraBarcodeScannerCard(
+      isCameraActive = cameraActive,
+      onToggleCamera = { cameraActive = it },
+      onBarcodeDetected = { detected ->
+        awbInput = detected
+        cameraActive = false
+        vm.lookupAwbForScan(detected)
+      },
+    )
+
+    // Manual & USB/Bluetooth Scanner input
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = Color.White,
+      border = BorderStroke(1.dp, FalconBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Manual / Scanner AWB Lookup", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          OutlinedTextField(
+            value = awbInput,
+            onValueChange = { awbInput = it },
+            label = { Text("AWB Number") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { vm.lookupAwbForScan(awbInput) }),
+          )
+          Button(
+            onClick = { vm.lookupAwbForScan(awbInput) },
+            enabled = !state.isLoadingScan,
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+            modifier = Modifier.height(52.dp),
+          ) {
+            Text(if (state.isLoadingScan) "..." else "Find", fontWeight = FontWeight.Bold)
+          }
+        }
+
+        state.scanError?.let { err ->
+          Text(err, color = FalconRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+      }
+    }
+
+    state.scannedShipment?.let { s ->
+      LaunchedEffect(s.id) {
+        statusLocation = s.receiverCity.ifBlank { s.branch }
+        statusNote = ""
+      }
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        border = BorderStroke(1.5.dp, FalconPurple),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+              Text(s.awb, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = FalconPurple)
+              Text("${s.receiverName} · ${s.receiverCity}", fontSize = 13.sp, color = FalconMuted)
+            }
+            StatusBadgeChip(s.status)
+          }
+
+          if (s.vehicleNumber.isNotBlank() || s.vehicleType.isNotBlank()) {
+            Text(
+              "Vehicle: ${listOf(s.vehicleNumber, s.vehicleType).filter { it.isNotBlank() }.joinToString(" · ")}",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = FalconPurple,
+            )
+          }
+          if (s.isCod) {
+            Surface(color = FalconAmberBg, shape = RoundedCornerShape(8.dp)) {
+              Text(
+                "COD to collect: ${formatRupees(s.codAmount)}",
+                color = FalconAmber,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              )
+            }
+          }
+
+          if (state.user?.canWrite == true) {
+            HorizontalDivider(color = FalconBorder)
+            Text("One-Tap Delivery Status Sync", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            OutlinedTextField(
+              value = statusLocation,
+              onValueChange = { statusLocation = it },
+              label = { Text("Current Hub / Delivery Location") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+              value = statusNote,
+              onValueChange = { statusNote = it },
+              label = { Text("Delivery / Scan Note (optional)") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              state.options.statuses.forEach { st ->
+                val isCurrent = s.status == st
+                Button(
+                  onClick = { vm.updateShipmentStatus(s.id, st, statusLocation, statusNote) },
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = if (st == "Delivered") FalconGreen else if (st == "Exception" || st == "RTO") FalconRed else if (isCurrent) FalconCoral else FalconPurple,
+                    contentColor = if (isCurrent && st != "Delivered" && st != "Exception" && st != "RTO") FalconInk else Color.White,
+                  ),
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                  Text(if (isCurrent) "✓ $st" else st, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+            }
+
+            HorizontalDivider(color = FalconBorder)
+            Text("Documents & Downloads", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Button(
+                onClick = { vm.exportShipmentDocument(s, DocumentKind.INVOICE) },
+                enabled = !state.isGeneratingPdf,
+                colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(if (state.isGeneratingPdf) "..." else "Invoice PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+              Button(
+                onClick = { vm.exportShipmentDocument(s, DocumentKind.BILLT) },
+                enabled = !state.isGeneratingPdf,
+                colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(if (state.isGeneratingPdf) "..." else "Bill-T PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+
+            HorizontalDivider(color = FalconBorder)
+            Text(
+              if (s.hasReceipt) "POD / Receipt attached (${s.receiptOriginalName ?: "file"})" else "Capture POD Receipt Photo",
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 13.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Button(
+                onClick = {
+                  val photoFile = File(context.cacheDir, "pod_${System.currentTimeMillis()}.jpg")
+                  val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+                  pendingCameraUri = uri
+                  takePictureLauncher.launch(uri)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Take POD Photo", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+              OutlinedButton(
+                onClick = { galleryLauncher.launch("*/*") },
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Upload File", fontSize = 12.sp)
+              }
+            }
+          }
+
+          if (state.user?.canWrite != true) {
+            HorizontalDivider(color = FalconBorder)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              Button(
+                onClick = { vm.exportShipmentDocument(s, DocumentKind.INVOICE) },
+                enabled = !state.isGeneratingPdf,
+                colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Invoice PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+              Button(
+                onClick = { vm.exportShipmentDocument(s, DocumentKind.BILLT) },
+                enabled = !state.isGeneratingPdf,
+                colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Bill-T PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (state.user?.canWrite == true) {
+              Button(
+                onClick = { vm.openEditShipment(s) },
+                colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Edit Shipment", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+            OutlinedButton(
+              onClick = { vm.openShipmentDetail(s.id) },
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("Full Details", fontSize = 12.sp)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsTab(state: FalconUiState, vm: FalconViewModel) {
+  val context = LocalContext.current
+  var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
+  val user = state.user
+
+  Column(
+    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = Color.White,
+      border = BorderStroke(1.dp, FalconBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Signed-In Operator", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = FalconPurple)
+        Text(user?.name ?: "—", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(user?.email ?: "—", fontSize = 13.sp, color = FalconMuted)
+        Text("Role: ${user?.role?.uppercase() ?: "—"} · Branch: ${user?.branch ?: "—"}", fontSize = 12.sp, color = FalconMuted)
+      }
+    }
+
+    Surface(
+      shape = RoundedCornerShape(16.dp),
+      color = Color.White,
+      border = BorderStroke(1.dp, FalconBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Website & Database Sync URL", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = FalconPurple)
+        Text(
+          "Point this APK to your running Falcon Logistics website so all shipments, scans, and POD receipts stay synced.",
+          fontSize = 12.sp,
+          color = FalconMuted,
+        )
+        OutlinedTextField(
+          value = serverInput,
+          onValueChange = { serverInput = it },
+          label = { Text("Server Base URL") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          OutlinedButton(onClick = {
+            serverInput = FalconApiClient.DEFAULT_LAN_URL
+            vm.updateServerUrl(serverInput)
+          }) {
+            Text("Wi-Fi LAN", fontSize = 12.sp)
+          }
+          OutlinedButton(onClick = {
+            serverInput = FalconApiClient.EMULATOR_URL
+            vm.updateServerUrl(serverInput)
+          }) {
+            Text("Emulator", fontSize = 12.sp)
+          }
+          Button(
+            onClick = { vm.updateServerUrl(serverInput) },
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+          ) {
+            Text("Save & Test", fontSize = 12.sp)
+          }
+        }
+        if (state.serverStatusText.isNotBlank()) {
+          Text(
+            state.serverStatusText,
+            fontSize = 12.sp,
+            color = if (state.serverReachable == true) FalconGreen else FalconRed,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+    }
+
+    Button(
+      onClick = {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("${state.serverUrl}/app"))
+        context.startActivity(intent)
+      },
+      colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+      modifier = Modifier.fillMaxWidth().height(48.dp),
+      shape = RoundedCornerShape(12.dp),
+    ) {
+      Text("Open Web Portal (Print Invoice & Bill-T)", fontWeight = FontWeight.Bold)
+    }
+
+    OutlinedButton(
+      onClick = { vm.logout() },
+      modifier = Modifier.fillMaxWidth().height(48.dp),
+      shape = RoundedCornerShape(12.dp),
+      border = BorderStroke(1.dp, FalconRed),
+    ) {
+      Text("Sign Out", color = FalconRed, fontWeight = FontWeight.Bold)
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShipmentDetailDialog(
+  shipment: ShipmentDetail,
+  canWrite: Boolean,
+  statuses: List<String>,
+  serverUrl: String,
+  isGeneratingPdf: Boolean,
+  onDismiss: () -> Unit,
+  onEdit: () -> Unit,
+  onUpdateStatus: (String, String, String) -> Unit,
+  onUploadReceipt: (Uri) -> Unit,
+  onOpenInvoice: () -> Unit,
+  onOpenBillT: () -> Unit,
+) {
+  val context = LocalContext.current
+  var selectedStatus by remember(shipment.id, shipment.status) { mutableStateOf(shipment.status) }
+  var locInput by remember(shipment.id) { mutableStateOf(shipment.branch) }
+  var noteInput by remember(shipment.id) { mutableStateOf("") }
+
+  var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
+  val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+    val uri = pendingPhotoUri
+    if (ok && uri != null) onUploadReceipt(uri)
+  }
+  val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    if (uri != null) onUploadReceipt(uri)
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxSize().padding(12.dp),
+      shape = RoundedCornerShape(20.dp),
+      color = FalconBg,
+    ) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        // Header bar
+        Row(
+          modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(shipment.awb, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = FalconPurple)
+            Text("${shipment.courierCompany} · ${shipment.shipmentMode} · ${shipment.bookingDate}", fontSize = 12.sp, color = FalconMuted)
+          }
+          if (canWrite) {
+            OutlinedButton(
+              onClick = onEdit,
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+              Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FalconPurple)
+            }
+          }
+          IconButton(onClick = onDismiss) {
+            Icon(Icons.Default.Close, contentDescription = "Close")
+          }
+        }
+        HorizontalDivider(color = FalconBorder)
+
+        Column(
+          modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusBadgeChip(shipment.status)
+            Text("${shipment.bookingType} (${shipment.shipmentType})", fontSize = 12.sp, color = FalconMuted)
+          }
+
+          // Sender & Receiver
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("Sender: ${shipment.consignorName}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              Text(
+                listOf(shipment.consignorAddress, shipment.consignorCity, shipment.consignorPincode, shipment.consignorPhone)
+                  .filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 12.sp, color = FalconMuted,
+              )
+              HorizontalDivider(color = FalconBorder)
+              Text("Recipient: ${shipment.receiverName}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              Text(
+                listOf(shipment.receiverAddress, shipment.receiverCity, shipment.receiverPincode, shipment.receiverPhone)
+                  .filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 12.sp, color = FalconMuted,
+              )
+            }
+          }
+
+          // Package & Vehicle Meta
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                "Pieces & Weight: ${shipment.pieces} pc · ${shipment.actualWeight} kg   |   Charge: ${formatRupees(shipment.rate)}",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                "Vehicle / Truck: ${
+                  listOf(shipment.vehicleNumber, shipment.vehicleType).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Not assigned" }
+                }",
+                fontSize = 13.sp,
+                color = FalconPurple,
+                fontWeight = FontWeight.SemiBold,
+              )
+              if (shipment.isCod) {
+                Text("COD Collectable: ${formatRupees(shipment.codAmount)}", fontSize = 13.sp, color = FalconAmber, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+
+          // Receipt / POD Card
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("Customer-Visible Receipt / POD", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              Text(
+                if (shipment.hasReceipt) "Attached: ${shipment.receiptOriginalName ?: "Receipt file"}" else "No receipt uploaded yet.",
+                fontSize = 12.sp,
+                color = if (shipment.hasReceipt) FalconGreen else FalconMuted,
+              )
+              if (canWrite) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Button(
+                    onClick = {
+                      val file = File(context.cacheDir, "pod_${System.currentTimeMillis()}.jpg")
+                      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                      pendingPhotoUri = uri
+                      cameraLauncher.launch(uri)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Text("Camera POD", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                  }
+                  OutlinedButton(
+                    onClick = { fileLauncher.launch("*/*") },
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Text("Pick File", fontSize = 12.sp)
+                  }
+                }
+              }
+            }
+          }
+
+          // Update status section
+          if (canWrite) {
+            Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+              Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Update Delivery Status", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  statuses.forEach { st ->
+                    FilterChip(
+                      selected = selectedStatus == st,
+                      onClick = { selectedStatus = st },
+                      label = { Text(st, fontSize = 12.sp) },
+                      colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = FalconPurple,
+                        selectedLabelColor = Color.White,
+                      ),
+                    )
+                  }
+                }
+                OutlinedTextField(
+                  value = locInput,
+                  onValueChange = { locInput = it },
+                  label = { Text("Location / Hub") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                  value = noteInput,
+                  onValueChange = { noteInput = it },
+                  label = { Text("Note (optional)") },
+                  singleLine = true,
+                  modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                  onClick = { onUpdateStatus(selectedStatus, locInput, noteInput) },
+                  colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text("Save & Sync Status", fontWeight = FontWeight.Bold)
+                }
+              }
+            }
+          }
+
+          // Documents: Invoice & Bill-T
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("Documents & Downloads", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              Text(
+                "Generates & saves print-ready PDFs directly to your phone Downloads folder.",
+                fontSize = 12.sp,
+                color = FalconMuted,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                  onClick = onOpenInvoice,
+                  enabled = !isGeneratingPdf,
+                  colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text(if (isGeneratingPdf) "..." else "Invoice PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                  onClick = onOpenBillT,
+                  enabled = !isGeneratingPdf,
+                  colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text(if (isGeneratingPdf) "..." else "Bill-T PDF", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+            }
+          }
+
+          // Timeline events
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("Status Timeline", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              if (shipment.events.isEmpty()) {
+                Text("No timeline events recorded yet.", fontSize = 12.sp, color = FalconMuted)
+              } else {
+                shipment.events.forEachIndexed { idx, ev ->
+                  Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                    Box(
+                      modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (idx == shipment.events.lastIndex) FalconCoral else FalconPurple),
+                    )
+                    Column {
+                      Text(ev.status, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                      Text(
+                        "${ev.location.ifBlank { shipment.branch }} — ${ev.note}",
+                        fontSize = 12.sp,
+                        color = FalconInk,
+                      )
+                      Text(ev.eventAt, fontSize = 11.sp, color = FalconMuted)
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          OutlinedButton(
+            onClick = {
+              val intent = Intent(Intent.ACTION_VIEW, Uri.parse("$serverUrl/track?awb=${Uri.encode(shipment.awb)}"))
+              context.startActivity(intent)
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Open Public Tracking on Web")
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShipmentFormDialog(
+  existing: ShipmentDetail?,
+  options: AppOptions,
+  defaultBranch: String,
+  onDismiss: () -> Unit,
+  onSave: (CreateShipmentDraft) -> Unit,
+) {
+  val isEditing = existing != null
+  val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+  var awb by remember { mutableStateOf(existing?.awb ?: "") }
+  var bookingDate by remember { mutableStateOf(existing?.bookingDate ?: today) }
+  var bookingType by remember { mutableStateOf(existing?.bookingType ?: (options.bookingTypes.firstOrNull() ?: "Cash")) }
+  var shipmentType by remember { mutableStateOf(existing?.shipmentType ?: (options.shipmentTypes.firstOrNull() ?: "Domestic")) }
+  var mode by remember { mutableStateOf(existing?.shipmentMode ?: (options.shipmentModes.firstOrNull() ?: "Air")) }
+  var courier by remember { mutableStateOf(existing?.courierCompany ?: (options.couriers.firstOrNull() ?: "Falcon")) }
+  var contentType by remember { mutableStateOf(existing?.contentType ?: (options.contentTypes.firstOrNull() ?: "NDOX")) }
+  var serviceType by remember { mutableStateOf(existing?.serviceType ?: (options.serviceTypes.firstOrNull() ?: "Fasttrack")) }
+  var status by remember { mutableStateOf(existing?.status ?: "Booked") }
+  var branch by remember { mutableStateOf(existing?.branch ?: defaultBranch) }
+  var vehicleNumber by remember { mutableStateOf(existing?.vehicleNumber ?: "") }
+  var vehicleType by remember { mutableStateOf(existing?.vehicleType ?: "") }
+
+  var consignorName by remember { mutableStateOf(existing?.consignorName ?: "") }
+  var consignorCity by remember { mutableStateOf(existing?.consignorCity ?: defaultBranch) }
+  var consignorPincode by remember { mutableStateOf(existing?.consignorPincode ?: "") }
+  var consignorPhone by remember { mutableStateOf(existing?.consignorPhone ?: "") }
+  var consignorAddress by remember { mutableStateOf(existing?.consignorAddress ?: "") }
+
+  var receiverName by remember { mutableStateOf(existing?.receiverName ?: "") }
+  var receiverCity by remember { mutableStateOf(existing?.receiverCity ?: "") }
+  var receiverPincode by remember { mutableStateOf(existing?.receiverPincode ?: "") }
+  var receiverPhone by remember { mutableStateOf(existing?.receiverPhone ?: "") }
+  var receiverAddress by remember { mutableStateOf(existing?.receiverAddress ?: "") }
+
+  var pieces by remember { mutableStateOf(existing?.pieces?.toString() ?: "1") }
+  var weight by remember { mutableStateOf(existing?.actualWeight?.toString() ?: "1.0") }
+  var rate by remember { mutableStateOf(existing?.rate?.toString() ?: "") }
+  var isCod by remember { mutableStateOf(existing?.isCod ?: false) }
+  var codAmount by remember { mutableStateOf(if (existing != null && existing.codAmount > 0) existing.codAmount.toString() else "") }
+  var internalNote by remember { mutableStateOf(existing?.internalNote ?: "") }
+
+  var productName by remember { mutableStateOf(existing?.productName ?: "") }
+  var invoiceNo by remember { mutableStateOf(existing?.invoiceNo ?: "") }
+  var ewayBillNo by remember { mutableStateOf(existing?.ewayBillNo ?: "") }
+  var invoiceVal by remember { mutableStateOf(existing?.invoiceVal?.toString() ?: "") }
+  var otherCharges by remember { mutableStateOf(if (existing != null && existing.otherCharges > 0) existing.otherCharges.toString() else "0") }
+  var riskCoverType by remember { mutableStateOf(existing?.riskCoverType ?: "Company") }
+  var isFuelCharge by remember { mutableStateOf(existing?.isFuelChargeApplied ?: false) }
+  var validationErr by remember { mutableStateOf<String?>(null) }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxSize().padding(12.dp),
+      shape = RoundedCornerShape(20.dp),
+      color = FalconBg,
+    ) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+          modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            if (isEditing) "Edit ${existing?.awb}" else "Create Shipment",
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 18.sp,
+            color = FalconPurple,
+          )
+          IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        }
+        HorizontalDivider(color = FalconBorder)
+
+        Column(
+          modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = awb,
+              onValueChange = { awb = it },
+              label = { Text(if (isEditing) "AWB Number *" else "AWB (blank = auto)") },
+              singleLine = true,
+              modifier = Modifier.weight(1.2f),
+            )
+            OutlinedTextField(
+              value = bookingDate,
+              onValueChange = { bookingDate = it },
+              label = { Text("Date (YYYY-MM-DD)") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField("Booking Type", bookingType, options.bookingTypes) { bookingType = it }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField("Shipment Type", shipmentType, options.shipmentTypes) { shipmentType = it }
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField("Mode", mode, options.shipmentModes) { mode = it }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField("Courier", courier, options.couriers) { courier = it }
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField("Content", contentType, options.contentTypes) { contentType = it }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField("Service", serviceType, options.serviceTypes) { serviceType = it }
+            }
+          }
+          if (isEditing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Box(modifier = Modifier.weight(1f)) {
+                SimpleDropdownField("Status", status, options.statuses) { status = it }
+              }
+              OutlinedTextField(
+                value = branch,
+                onValueChange = { branch = it },
+                label = { Text("Branch") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = vehicleNumber,
+              onValueChange = { vehicleNumber = it.uppercase() },
+              label = { Text("Truck / Vehicle No") },
+              placeholder = { Text("MH12AB1234") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            Box(modifier = Modifier.weight(1f)) {
+              SimpleDropdownField(
+                label = "Vehicle Type",
+                value = vehicleType,
+                options = listOf("") + options.vehicleTypes,
+                displayMapper = { if (it.isBlank()) "Optional" else it },
+                onSelect = { vehicleType = it },
+              )
+            }
+          }
+
+          HorizontalDivider(color = FalconBorder)
+          Text("Sender (Consignor)", fontWeight = FontWeight.Bold, color = FalconPurple)
+          OutlinedTextField(value = consignorName, onValueChange = { consignorName = it }, label = { Text("Sender Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = consignorCity, onValueChange = { consignorCity = it }, label = { Text("Sender City *") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = consignorPincode, onValueChange = { consignorPincode = it }, label = { Text("Sender Pincode") }, singleLine = true, modifier = Modifier.weight(1f))
+          }
+          OutlinedTextField(value = consignorPhone, onValueChange = { consignorPhone = it }, label = { Text("Sender Phone") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = consignorAddress, onValueChange = { consignorAddress = it }, label = { Text("Sender Address") }, modifier = Modifier.fillMaxWidth())
+
+          HorizontalDivider(color = FalconBorder)
+          Text("Recipient (Consignee)", fontWeight = FontWeight.Bold, color = FalconPurple)
+          OutlinedTextField(value = receiverName, onValueChange = { receiverName = it }, label = { Text("Recipient Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = receiverCity, onValueChange = { receiverCity = it }, label = { Text("Recipient City *") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = receiverPincode, onValueChange = { receiverPincode = it }, label = { Text("Recipient Pincode") }, singleLine = true, modifier = Modifier.weight(1f))
+          }
+          OutlinedTextField(value = receiverPhone, onValueChange = { receiverPhone = it }, label = { Text("Recipient Phone") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(value = receiverAddress, onValueChange = { receiverAddress = it }, label = { Text("Recipient Address") }, modifier = Modifier.fillMaxWidth())
+
+          HorizontalDivider(color = FalconBorder)
+          Text("Goods, Weight & Charges", fontWeight = FontWeight.Bold, color = FalconPurple)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = pieces, onValueChange = { pieces = it }, label = { Text("Pieces *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+            OutlinedTextField(value = weight, onValueChange = { weight = it }, label = { Text("Weight (kg) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Charge (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+          }
+          OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Product / Material Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = invoiceNo, onValueChange = { invoiceNo = it }, label = { Text("Invoice No") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = ewayBillNo, onValueChange = { ewayBillNo = it }, label = { Text("E-Way Bill No") }, singleLine = true, modifier = Modifier.weight(1f))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = invoiceVal, onValueChange = { invoiceVal = it }, label = { Text("Invoice Value (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+            OutlinedTextField(value = otherCharges, onValueChange = { otherCharges = it }, label = { Text("Other / Hamali (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+          }
+          SimpleDropdownField("Risk Cover", riskCoverType, options.riskCoverTypes) { riskCoverType = it }
+
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("Fuel surcharge applied", fontWeight = FontWeight.SemiBold)
+            Switch(checked = isFuelCharge, onCheckedChange = { isFuelCharge = it })
+          }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("Collect COD on delivery", fontWeight = FontWeight.SemiBold)
+            Switch(checked = isCod, onCheckedChange = { isCod = it })
+          }
+          if (isCod) {
+            OutlinedTextField(
+              value = codAmount,
+              onValueChange = { codAmount = it },
+              label = { Text("COD Amount (₹) *") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+          OutlinedTextField(value = internalNote, onValueChange = { internalNote = it }, label = { Text("Internal Note") }, modifier = Modifier.fillMaxWidth())
+
+          validationErr?.let { Text(it, color = FalconRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+
+          Button(
+            onClick = {
+              val wt = weight.toDoubleOrNull()
+              val pcs = pieces.toIntOrNull()
+              val rateNum = rate.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+              val invValNum = invoiceVal.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+              val otherNum = otherCharges.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 0.0
+              val codNum = codAmount.toDoubleOrNull() ?: 0.0
+              when {
+                isEditing && awb.isBlank() -> validationErr = "AWB number is required when editing."
+                consignorName.isBlank() -> validationErr = "Sender name is required."
+                consignorCity.isBlank() && consignorPincode.isBlank() -> validationErr = "Sender city or pincode is required."
+                receiverName.isBlank() -> validationErr = "Recipient name is required."
+                receiverCity.isBlank() && receiverPincode.isBlank() -> validationErr = "Recipient city or pincode is required."
+                pcs == null || pcs < 1 -> validationErr = "Enter valid pieces count."
+                wt == null || wt <= 0 -> validationErr = "Enter valid weight in kg."
+                bookingType != "Credit with quotation" && rateNum == null -> validationErr = "Charge is required for $bookingType."
+                isCod && codNum <= 0 -> validationErr = "Enter valid COD amount."
+                else -> {
+                  validationErr = null
+                  onSave(
+                    CreateShipmentDraft(
+                      awb = awb,
+                      bookingDate = bookingDate.ifBlank { today },
+                      bookingType = bookingType,
+                      shipmentType = shipmentType,
+                      courierCompany = courier,
+                      shipmentMode = mode,
+                      contentType = contentType,
+                      serviceType = serviceType,
+                      vehicleNumber = vehicleNumber,
+                      vehicleType = vehicleType,
+                      status = status,
+                      deliveryDate = existing?.deliveryDate ?: "",
+                      branch = branch.ifBlank { defaultBranch },
+                      consignorName = consignorName,
+                      consignorPhone = consignorPhone,
+                      consignorCity = consignorCity,
+                      consignorState = existing?.consignorState ?: "",
+                      consignorPincode = consignorPincode,
+                      consignorAddress = consignorAddress,
+                      receiverName = receiverName,
+                      receiverPhone = receiverPhone,
+                      receiverCity = receiverCity,
+                      receiverState = existing?.receiverState ?: "",
+                      receiverPincode = receiverPincode,
+                      receiverAddress = receiverAddress,
+                      productName = productName,
+                      pieces = pcs,
+                      actualWeight = wt,
+                      riskCoverType = riskCoverType,
+                      invoiceVal = invValNum,
+                      otherCharges = otherNum,
+                      isFuelChargeApplied = isFuelCharge,
+                      invoiceNo = invoiceNo,
+                      ewayBillNo = ewayBillNo,
+                      rate = rateNum,
+                      isCod = isCod,
+                      codAmount = codNum,
+                      internalNote = internalNote,
+                    )
+                  )
+                }
+              }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Icon(Icons.Default.Check, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(if (isEditing) "Update & Sync Shipment" else "Save & Sync Shipment", fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SimpleDropdownField(
+  label: String,
+  value: String,
+  options: List<String>,
+  displayMapper: (String) -> String = { it },
+  onSelect: (String) -> Unit,
+) {
+  var expanded by remember { mutableStateOf(false) }
+  ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+    OutlinedTextField(
+      value = displayMapper(value),
+      onValueChange = {},
+      readOnly = true,
+      singleLine = true,
+      label = { Text(label) },
+      trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+      modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+    )
+    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+      options.forEach { opt ->
+        DropdownMenuItem(
+          text = { Text(displayMapper(opt)) },
+          onClick = {
+            onSelect(opt)
+            expanded = false
+          },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun StatusBadgeChip(status: String) {
+  val (bg, fg) = when (status) {
+    "Delivered" -> FalconGreenBg to FalconGreen
+    "Exception", "RTO" -> FalconRedBg to FalconRed
+    "Out for Delivery", "In Transit", "Picked Up" -> FalconAmberBg to FalconAmber
+    else -> FalconSurface to FalconPurple
+  }
+  Surface(color = bg, shape = RoundedCornerShape(999.dp)) {
+    Text(
+      status,
+      color = fg,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.Bold,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+  }
+}
+
+@Composable
+private fun PdfPreviewDialog(
+  artifact: GeneratedPdfArtifact,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  var pages by remember(artifact.cacheFile.absolutePath) { mutableStateOf<List<Bitmap>>(emptyList()) }
+
+  LaunchedEffect(artifact.cacheFile.absolutePath) {
+    pages = runCatching { FalconPdfExporter.renderPagesToBitmaps(artifact.cacheFile) }.getOrDefault(emptyList())
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxSize().padding(10.dp),
+      shape = RoundedCornerShape(20.dp),
+      color = FalconBg,
+    ) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+          modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              if (artifact.kind == DocumentKind.BILLT) "Bill-T · ${artifact.awb}" else "Invoice · ${artifact.awb}",
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 17.sp,
+              color = FalconPurple,
+            )
+            Text(
+              if (artifact.savedToDownloads) "Saved to Downloads/${artifact.fileName}" else artifact.fileName,
+              fontSize = 11.sp,
+              color = FalconGreen,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          IconButton(onClick = onDismiss) {
+            Icon(Icons.Default.Close, contentDescription = "Close")
+          }
+        }
+        HorizontalDivider(color = FalconBorder)
+
+        if (pages.isEmpty()) {
+          Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = FalconPurple)
+          }
+        } else {
+          LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            items(pages.size) { idx ->
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, FalconBorder),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(modifier = Modifier.padding(6.dp)) {
+                  Image(
+                    bitmap = pages[idx].asImageBitmap(),
+                    contentDescription = "Page ${idx + 1}",
+                    modifier = Modifier.fillMaxWidth(),
+                    contentScale = ContentScale.FillWidth,
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        HorizontalDivider(color = FalconBorder)
+        Row(
+          modifier = Modifier.fillMaxWidth().background(Color.White).padding(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              runCatching { FalconPdfExporter.openPdfExternal(context, artifact) }
+                .onFailure { Toast.makeText(context, "Saved in Downloads/${artifact.fileName}", Toast.LENGTH_SHORT).show() }
+            },
+            modifier = Modifier.weight(1f),
+          ) {
+            Text("Open PDF", fontSize = 12.sp)
+          }
+          Button(
+            onClick = { FalconPdfExporter.printPdf(context, artifact) },
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+            modifier = Modifier.weight(1f),
+          ) {
+            Text("Print", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+          Button(
+            onClick = {
+              runCatching { FalconPdfExporter.sharePdfExternal(context, artifact) }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
+            modifier = Modifier.weight(1f),
+          ) {
+            Text("Share", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun formatRupees(amount: Double?): String {
+  if (amount == null) return "Quotation"
+  val nf = NumberFormat.getNumberInstance(Locale.Builder().setLanguage("en").setRegion("IN").build()).apply {
+    maximumFractionDigits = 2
+    minimumFractionDigits = 0
+  }
+  return "₹${nf.format(amount)}"
+}

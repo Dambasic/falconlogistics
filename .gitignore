@@ -9,3 +9,8 @@ instance/
 .pytest_cache/
 .DS_Store
 backups/
+*.apk
+android-app/.gradle/
+android-app/app/build/
+android-app/local.properties
+android-app/.idea/
