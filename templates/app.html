@@ -6,7 +6,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Operations Workspace | Falcon Logistics</title>
   <link rel="icon" type="image/png" href="/static/falcon-logo.png">
-  <link rel="stylesheet" href="/static/css/styles.css?v=16">
+  <link rel="stylesheet" href="/static/css/styles.css?v=23">
 </head>
 <body>
   <a href="#ops-main" class="skip-link visually-hidden">Skip to workspace content</a>
@@ -602,7 +602,9 @@
       <div id="detail-receipt-area"></div>
     </div>
     <div class="dialog-foot">
-      <a id="detail-public-link" href="/track" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Open public tracking</a>
+      <a id="detail-public-link" href="/track" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Tracking</a>
+      <button type="button" id="detail-invoice-btn" class="btn btn-secondary">Invoice</button>
+      <button type="button" id="detail-billt-btn" class="btn btn-secondary">Bill-T</button>
       <button type="button" id="detail-archive-btn" class="btn btn-danger">Archive</button>
       <button type="button" id="detail-edit-btn" class="btn btn-primary">Edit shipment</button>
     </div>
@@ -673,6 +675,19 @@
             <label for="sf-delivery-date">Delivery date</label>
             <input type="date" id="sf-delivery-date" name="delivery_date">
             <span class="field-error" data-error-for="delivery_date" hidden></span>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="sf-vehicle-number">Vehicle / Truck number</label>
+            <input type="text" id="sf-vehicle-number" name="vehicle_number" placeholder="e.g. MH12AB1234" class="awb-mono">
+            <span class="field-error" data-error-for="vehicle_number" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-vehicle-type">Vehicle type</label>
+            <select id="sf-vehicle-type" name="vehicle_type"></select>
+            <span class="field-error" data-error-for="vehicle_type" hidden></span>
           </div>
         </div>
 
@@ -1086,10 +1101,27 @@
     </div>
   </dialog>
 
+  <!-- Dialog: Printable Shipment Invoice & Bill-T -->
+  <dialog id="doc-print-dialog" class="falcon-dialog doc-print-dialog" aria-labelledby="doc-print-title">
+    <h1 id="doc-print-title" class="visually-hidden">Shipment Invoice and Bill-T Preview</h1>
+    <div class="doc-print-toolbar no-print">
+      <div class="doc-mode-tabs" role="tablist" aria-label="Document format">
+        <button type="button" id="doc-tab-invoice" class="btn btn-sm btn-secondary" role="tab" aria-selected="true">Invoice</button>
+        <button type="button" id="doc-tab-billt" class="btn btn-sm btn-secondary" role="tab" aria-selected="false">Bill-T</button>
+      </div>
+      <div class="doc-print-actions">
+        <button type="button" id="doc-close-btn" class="btn btn-doc-close" data-close-dialog="doc-print-dialog">Close</button>
+        <button type="button" id="doc-print-btn" class="btn btn-doc-print">Print</button>
+      </div>
+    </div>
+    <div id="doc-print-sheet" class="doc-print-sheet"></div>
+  </dialog>
+
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
   <script src="/static/js/vendor/zxing.min.js?v=16" defer></script>
-  <script src="/static/js/stepper.js?v=4" defer></script>
-  <script src="/static/js/app.js?v=16" defer></script>
+  <script src="/static/js/stepper.js?v=5" defer></script>
+  <script src="/static/js/documents.js?v=22" defer></script>
+  <script src="/static/js/app.js?v=20" defer></script>
 </body>
 </html>

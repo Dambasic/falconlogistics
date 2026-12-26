@@ -225,6 +225,7 @@ document.addEventListener("DOMContentLoaded", () => {
     populateSelect(document.getElementById("sf-mode"), options.shipment_modes || []);
     populateSelect(document.getElementById("sf-content-type"), options.content_types || []);
     populateSelect(document.getElementById("sf-service-type"), options.service_types || []);
+    populateSelect(document.getElementById("sf-vehicle-type"), options.vehicle_types || [], true, "Select vehicle type (optional)");
     populateSelect(document.getElementById("sf-status"), options.statuses || []);
     populateSelect(document.getElementById("set-default-mode"), options.shipment_modes || []);
     populateSelect(document.getElementById("set-default-service"), options.service_types || []);
@@ -771,8 +772,7 @@ document.addEventListener("DOMContentLoaded", () => {
         tbody.appendChild(tr);
       } else {
         recent.forEach((r) => {
-          const openBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "Open" });
-          openBtn.addEventListener("click", () => openDetailDialog(r.id));
+          const menuBtn = createRowMenuTrigger(r);
           tbody.appendChild(
             el("tr", {}, [
               el("th", { scope: "row", className: "awb-mono", textContent: r.awb }),
@@ -781,7 +781,7 @@ document.addEventListener("DOMContentLoaded", () => {
               el("td", { dataset: { label: "Courier" }, textContent: r.courier_company }),
               el("td", { dataset: { label: "Booking Date" }, textContent: r.booking_date }),
               el("td", { dataset: { label: "Status" } }, [statusBadge(r.status)]),
-              el("td", { dataset: { label: "Action" } }, [openBtn]),
+              el("td", { dataset: { label: "Action" }, className: "action-col-cell" }, [menuBtn]),
             ])
           );
         });
@@ -845,15 +845,7 @@ document.addEventListener("DOMContentLoaded", () => {
           awbCell.appendChild(el("span", { style: "font-size:0.72rem;color:var(--ink-muted);font-family:var(--font-sans);", textContent: "(Sample)" }));
         }
 
-        const openBtn = el("button", { type: "button", className: "btn btn-secondary btn-sm", textContent: "View" });
-        openBtn.addEventListener("click", () => openDetailDialog(s.id));
-
-        const actionChildren = [openBtn];
-        if (isOperatorOrAdmin()) {
-          const editBtn = el("button", { type: "button", className: "btn btn-ghost btn-sm", textContent: "Edit" });
-          editBtn.addEventListener("click", () => openShipmentForm(s));
-          actionChildren.push(editBtn);
-        }
+        const menuBtn = createRowMenuTrigger(s);
 
         tbody.appendChild(
           el("tr", {}, [
@@ -864,9 +856,7 @@ document.addEventListener("DOMContentLoaded", () => {
             el("td", { dataset: { label: "Booking Date" }, textContent: s.booking_date }),
             el("td", { dataset: { label: "Status" } }, [statusBadge(s.status)]),
             el("td", { dataset: { label: "Charge" }, textContent: formatMoney(s.rate) }),
-            el("td", { dataset: { label: "Actions" } }, [
-              el("div", { style: "display:flex;gap:0.4rem;flex-wrap:wrap;" }, actionChildren),
-            ]),
+            el("td", { dataset: { label: "Action" }, className: "action-col-cell" }, [menuBtn]),
           ])
         );
       });
@@ -1467,6 +1457,16 @@ document.addEventListener("DOMContentLoaded", () => {
         el("div", {}, [el("span", { className: "meta-label", textContent: "Charge" }), el("span", { className: "meta-value", textContent: formatMoney(s.rate) })]),
         el("div", {}, [el("span", { className: "meta-label", textContent: "COD" }), el("span", { className: "meta-value", textContent: s.is_cod ? formatMoney(s.cod_amount) : "No" })]),
         el("div", {}, [el("span", { className: "meta-label", textContent: "Delivery Date" }), el("span", { className: "meta-value", textContent: s.delivery_date || "Pending" })]),
+        el("div", {}, [
+          el("span", { className: "meta-label", textContent: "Vehicle / Truck" }),
+          el("span", {
+            className: "meta-value",
+            textContent:
+              s.vehicle_number || s.vehicle_type
+                ? [s.vehicle_number, s.vehicle_type ? `(${s.vehicle_type})` : ""].filter(Boolean).join(" ")
+                : "Not assigned",
+          }),
+        ]),
       ])
     );
 
@@ -1508,12 +1508,341 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Footer buttons
     document.getElementById("detail-public-link").href = `/track?awb=${encodeURIComponent(s.awb)}`;
+    document.getElementById("detail-invoice-btn").onclick = () => openDocumentPreview(s, "invoice");
+    document.getElementById("detail-billt-btn").onclick = () => openDocumentPreview(s, "billt");
     const editBtn = document.getElementById("detail-edit-btn");
     const archBtn = document.getElementById("detail-archive-btn");
     editBtn.hidden = !canWrite;
     archBtn.hidden = !canWrite;
     archBtn.textContent = s.archived_at ? "Restore shipment" : "Archive";
   }
+
+  // ---------- Row 3-Dots Action Menu ----------
+
+  let rowActionMenuEl = null;
+  let activeMenuTrigger = null;
+
+  function makeMenuIcon(kind) {
+    const attrs = {
+      width: "16",
+      height: "16",
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    };
+    const pathsByKind = {
+      dots: [
+        svgEl("circle", { cx: "5", cy: "12", r: "1.6", fill: "currentColor", stroke: "none" }),
+        svgEl("circle", { cx: "12", cy: "12", r: "1.6", fill: "currentColor", stroke: "none" }),
+        svgEl("circle", { cx: "19", cy: "12", r: "1.6", fill: "currentColor", stroke: "none" }),
+      ],
+      view: [
+        svgEl("path", { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" }),
+        svgEl("circle", { cx: "12", cy: "12", r: "3" }),
+      ],
+      edit: [
+        svgEl("path", { d: "M12 20h9" }),
+        svgEl("path", { d: "M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" }),
+      ],
+      archive: [
+        svgEl("polyline", { points: "3 6 5 6 21 6" }),
+        svgEl("path", { d: "M19 6l-1 14H6L5 6" }),
+        svgEl("path", { d: "M10 11v6" }),
+        svgEl("path", { d: "M14 11v6" }),
+        svgEl("path", { d: "M9 6V4h6v2" }),
+      ],
+      restore: [
+        svgEl("path", { d: "M3 12a9 9 0 1 0 3-6.7L3 8" }),
+        svgEl("path", { d: "M3 3v5h5" }),
+      ],
+      tracking: [
+        svgEl("rect", { x: "1", y: "3", width: "15", height: "13", rx: "1" }),
+        svgEl("polygon", { points: "16 8 20 8 23 11 23 16 16 16 16 8" }),
+        svgEl("circle", { cx: "5.5", cy: "18.5", r: "2.5" }),
+        svgEl("circle", { cx: "18.5", cy: "18.5", r: "2.5" }),
+      ],
+      invoice: [
+        svgEl("path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" }),
+        svgEl("polyline", { points: "14 2 14 8 20 8" }),
+        svgEl("line", { x1: "8", y1: "13", x2: "16", y2: "13" }),
+        svgEl("line", { x1: "8", y1: "17", x2: "13", y2: "17" }),
+      ],
+      billt: [
+        svgEl("rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }),
+        svgEl("line", { x1: "7", y1: "9", x2: "17", y2: "9" }),
+        svgEl("line", { x1: "7", y1: "13", x2: "17", y2: "13" }),
+        svgEl("line", { x1: "7", y1: "17", x2: "12", y2: "17" }),
+      ],
+    };
+    return svgEl("svg", attrs, pathsByKind[kind] || []);
+  }
+
+  function closeRowActionMenu(restoreFocus = false) {
+    if (!rowActionMenuEl || rowActionMenuEl.hidden) return;
+    rowActionMenuEl.hidden = true;
+    rowActionMenuEl.innerHTML = "";
+    if (activeMenuTrigger) {
+      activeMenuTrigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus) activeMenuTrigger.focus();
+      activeMenuTrigger = null;
+    }
+  }
+
+  function ensureRowActionMenu() {
+    if (rowActionMenuEl) return rowActionMenuEl;
+    rowActionMenuEl = el("div", {
+      id: "row-action-menu",
+      className: "row-action-menu",
+      role: "menu",
+    });
+    rowActionMenuEl.hidden = true;
+    document.body.appendChild(rowActionMenuEl);
+
+    document.addEventListener("pointerdown", (e) => {
+      if (!rowActionMenuEl || rowActionMenuEl.hidden) return;
+      if (rowActionMenuEl.contains(e.target)) return;
+      if (activeMenuTrigger && activeMenuTrigger.contains(e.target)) return;
+      closeRowActionMenu(false);
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (!rowActionMenuEl || rowActionMenuEl.hidden) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeRowActionMenu(true);
+        return;
+      }
+      const items = Array.from(rowActionMenuEl.querySelectorAll('[role="menuitem"]'));
+      if (!items.length) return;
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        items[(idx + 1) % items.length].focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        items[(idx - 1 + items.length) % items.length].focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        items[0].focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      }
+    });
+
+    window.addEventListener("resize", () => closeRowActionMenu(false));
+    window.addEventListener("scroll", () => closeRowActionMenu(false), true);
+    return rowActionMenuEl;
+  }
+
+  function promptShipmentArchiveToggle(shipment) {
+    const isArchived = Boolean(shipment.archived_at);
+    confirmAction(
+      isArchived ? "Restore Shipment" : "Archive Shipment",
+      isArchived
+        ? `Restore ${shipment.awb} back to active shipments?`
+        : `Archive ${shipment.awb}? Archived shipments are hidden from public tracking and default lists.`,
+      async () => {
+        await apiFetch(`/api/shipments/${shipment.id}/${isArchived ? "restore" : "archive"}`, { method: "POST" });
+        if (state.activeDetailShipment && state.activeDetailShipment.id === shipment.id) {
+          closeDialog("detail-dialog");
+        }
+        showToast(isArchived ? "Shipment restored." : "Shipment archived.", "success");
+        refreshActiveViews();
+      }
+    );
+  }
+
+  function openRowActionMenu(triggerBtn, shipment) {
+    const menu = ensureRowActionMenu();
+    if (activeMenuTrigger === triggerBtn && !menu.hidden) {
+      closeRowActionMenu(false);
+      return;
+    }
+    closeRowActionMenu(false);
+
+    activeMenuTrigger = triggerBtn;
+    triggerBtn.setAttribute("aria-expanded", "true");
+
+    const addActionButton = (iconKind, label, onSelect, extraClass = "") => {
+      const btn = el(
+        "button",
+        {
+          type: "button",
+          role: "menuitem",
+          className: `row-action-item${extraClass ? " " + extraClass : ""}`,
+        },
+        [makeMenuIcon(iconKind), el("span", { textContent: label })]
+      );
+      btn.addEventListener("click", () => {
+        closeRowActionMenu(false);
+        onSelect();
+      });
+      menu.appendChild(btn);
+    };
+
+    addActionButton("view", "View", () => openDetailDialog(shipment.id));
+
+    if (isOperatorOrAdmin()) {
+      addActionButton("edit", "Edit", async () => {
+        try {
+          const full = shipment.consignor_name ? shipment : await apiFetch(`/api/shipments/${shipment.id}`);
+          openShipmentForm(full);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      const isArchived = Boolean(shipment.archived_at);
+      addActionButton(
+        isArchived ? "restore" : "archive",
+        isArchived ? "Restore" : "Archive",
+        () => promptShipmentArchiveToggle(shipment),
+        isArchived ? "" : "is-danger"
+      );
+    }
+
+    const trackItem = el(
+      "a",
+      {
+        href: `/track?awb=${encodeURIComponent(shipment.awb)}`,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        role: "menuitem",
+        className: "row-action-item",
+      },
+      [makeMenuIcon("tracking"), el("span", { textContent: "Tracking" })]
+    );
+    trackItem.addEventListener("click", () => closeRowActionMenu(false));
+    menu.appendChild(trackItem);
+
+    const docTarget = shipment.consignor_name ? shipment : shipment.id;
+    addActionButton("invoice", "Invoice", () => openDocumentPreview(docTarget, "invoice"));
+    addActionButton("billt", "Bill-T", () => openDocumentPreview(docTarget, "billt"));
+
+    menu.style.visibility = "hidden";
+    menu.hidden = false;
+
+    const btnRect = triggerBtn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const pad = 12;
+    let left = btnRect.right - menuRect.width;
+    left = Math.max(pad, Math.min(left, window.innerWidth - menuRect.width - pad));
+
+    let top = btnRect.bottom + 6;
+    if (top + menuRect.height > window.innerHeight - pad && btnRect.top - 6 - menuRect.height >= pad) {
+      top = btnRect.top - menuRect.height - 6;
+    }
+
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.visibility = "visible";
+
+    const firstItem = menu.querySelector('[role="menuitem"]');
+    if (firstItem) firstItem.focus({ preventScroll: true });
+  }
+
+  function createRowMenuTrigger(shipment) {
+    const btn = el(
+      "button",
+      {
+        type: "button",
+        className: "row-menu-btn",
+        "aria-label": `Actions for AWB ${shipment.awb}`,
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+      },
+      [makeMenuIcon("dots")]
+    );
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openRowActionMenu(btn, shipment);
+    });
+    return btn;
+  }
+
+  // ---------- Printable Invoice & Bill-T Modal ----------
+
+  let docPreviewShipment = null;
+  let docPreviewMode = "invoice";
+
+  function syncPrintPageOrientation(mode) {
+    let styleEl = document.getElementById("doc-print-page-style");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "doc-print-page-style";
+      document.head.appendChild(styleEl);
+    }
+    if (mode === "billt") {
+      styleEl.textContent = "@page { size: A4 landscape; margin: 7mm; }";
+      document.body.dataset.printMode = "billt";
+    } else {
+      styleEl.textContent = "@page { size: A4 portrait; margin: 10mm; }";
+      document.body.dataset.printMode = "invoice";
+    }
+  }
+
+  function renderDocumentPreview() {
+    if (!docPreviewShipment) return;
+    const sheet = document.getElementById("doc-print-sheet");
+    const tabInv = document.getElementById("doc-tab-invoice");
+    const tabBt = document.getElementById("doc-tab-billt");
+    if (!sheet) return;
+
+    syncPrintPageOrientation(docPreviewMode);
+    sheet.innerHTML = "";
+    const settings = state.settings || {};
+    if (docPreviewMode === "billt" && window.buildBillTDocument) {
+      sheet.appendChild(window.buildBillTDocument(docPreviewShipment, settings));
+    } else if (window.buildInvoiceDocument) {
+      sheet.appendChild(window.buildInvoiceDocument(docPreviewShipment, settings));
+    }
+
+    if (tabInv) {
+      const active = docPreviewMode === "invoice";
+      tabInv.className = active ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary";
+      tabInv.setAttribute("aria-selected", String(active));
+    }
+    if (tabBt) {
+      const active = docPreviewMode === "billt";
+      tabBt.className = active ? "btn btn-sm btn-primary" : "btn btn-sm btn-secondary";
+      tabBt.setAttribute("aria-selected", String(active));
+    }
+  }
+
+  async function openDocumentPreview(shipmentOrId, mode = "invoice") {
+    docPreviewMode = mode === "billt" ? "billt" : "invoice";
+    try {
+      if (typeof shipmentOrId === "number" || typeof shipmentOrId === "string") {
+        docPreviewShipment = await apiFetch(`/api/shipments/${shipmentOrId}`);
+      } else {
+        docPreviewShipment = shipmentOrId;
+      }
+      renderDocumentPreview();
+      openDialog("doc-print-dialog");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  document.getElementById("doc-tab-invoice").addEventListener("click", () => {
+    docPreviewMode = "invoice";
+    renderDocumentPreview();
+  });
+
+  document.getElementById("doc-tab-billt").addEventListener("click", () => {
+    docPreviewMode = "billt";
+    renderDocumentPreview();
+  });
+
+  document.getElementById("doc-print-btn").addEventListener("click", () => {
+    syncPrintPageOrientation(docPreviewMode);
+    window.print();
+  });
 
   function renderDetailReceiptArea(s, canWrite) {
     const area = document.getElementById("detail-receipt-area");
@@ -1640,19 +1969,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("detail-archive-btn").addEventListener("click", () => {
     const s = state.activeDetailShipment;
     if (!s) return;
-    const isArchived = Boolean(s.archived_at);
-    confirmAction(
-      isArchived ? "Restore Shipment" : "Archive Shipment",
-      isArchived
-        ? `Restore ${s.awb} back to active shipments?`
-        : `Archive ${s.awb}? Archived shipments are hidden from public tracking and default lists.`,
-      async () => {
-        await apiFetch(`/api/shipments/${s.id}/${isArchived ? "restore" : "archive"}`, { method: "POST" });
-        closeDialog("detail-dialog");
-        showToast(isArchived ? "Shipment restored." : "Shipment archived.", "success");
-        refreshActiveViews();
-      }
-    );
+    promptShipmentArchiveToggle(s);
   });
 
   // ---------- Create / Edit Shipment Form ----------
@@ -1756,6 +2073,8 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("sf-mode").value = existing ? existing.shipment_mode : defs.default_mode || "Air";
     document.getElementById("sf-content-type").value = existing ? existing.content_type : "NDOX";
     document.getElementById("sf-service-type").value = existing ? existing.service_type : defs.default_service || "Fasttrack";
+    document.getElementById("sf-vehicle-number").value = existing ? existing.vehicle_number || "" : "";
+    document.getElementById("sf-vehicle-type").value = existing ? existing.vehicle_type || "" : "";
     document.getElementById("sf-status").value = existing ? existing.status : "Booked";
     document.getElementById("sf-delivery-date").value = existing ? existing.delivery_date || "" : "";
     document.getElementById("sf-branch").value = existing ? existing.branch : defs.default_branch || "Pune";

@@ -115,6 +115,8 @@ def test_create_shipment_with_receipt_and_status_timeline(client):
             "shipment_mode": "Air",
             "content_type": "Parcel",
             "service_type": "Express",
+            "vehicle_number": "mh14fl9001",
+            "vehicle_type": "Pickup",
             "status": "Booked",
             "consignor_name": "Alpha Sender",
             "consignor_city": "Pune",
@@ -133,6 +135,8 @@ def test_create_shipment_with_receipt_and_status_timeline(client):
     )
     assert res.status_code == 201
     created = res.get_json()
+    assert created["vehicle_number"] == "MH14FL9001"
+    assert created["vehicle_type"] == "Pickup"
     assert created["has_receipt"] is True
     assert len(created["events"]) == 1
 

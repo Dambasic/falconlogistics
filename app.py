@@ -41,6 +41,7 @@ from db import (
     VALID_SHIPMENT_MODES,
     VALID_SHIPMENT_TYPES,
     VALID_STATUSES,
+    VALID_VEHICLE_TYPES,
     get_connection,
     init_db,
     is_serverless_env,
@@ -245,7 +246,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "workspace_name": "Falcon Logistics",
                 "support_email": "fcspmp@gmail.com",
                 "support_phone": "+91 9028 63 7494",
-                "support_address": "#422/2217, Sant Tukaramnagar Pimpri, Pune-18, Maharashtra, India",
+                "support_address": "Kashish Pride, Spine Road, Moshi, Pune, India - 412105",
                 "hero_bg_opacity": 24,
             }
         keys = row.keys()
@@ -284,6 +285,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "shipment_mode": row["shipment_mode"],
             "content_type": row["content_type"],
             "service_type": row["service_type"],
+            "vehicle_number": row["vehicle_number"],
+            "vehicle_type": row["vehicle_type"],
             "status": row["status"],
             "delivery_date": row["delivery_date"],
             "branch": row["branch"],
@@ -529,6 +532,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "statuses": list(VALID_STATUSES),
                 "couriers": list(COURIER_PARTNERS),
                 "risk_cover_types": list(VALID_RISK_COVER_TYPES),
+                "vehicle_types": list(VALID_VEHICLE_TYPES),
                 "roles": list(VALID_ROLES),
                 "max_receipt_mb": int(app.config["MAX_RECEIPT_BYTES"] // (1024 * 1024)),
             },
@@ -846,6 +850,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "Mode",
                 "Service",
                 "ContentType",
+                "VehicleNumber",
+                "VehicleType",
                 "Status",
                 "SenderName",
                 "SenderCity",
@@ -873,6 +879,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     _csv_safe(r["shipment_mode"]),
                     _csv_safe(r["service_type"]),
                     _csv_safe(r["content_type"]),
+                    _csv_safe(r["vehicle_number"]),
+                    _csv_safe(r["vehicle_type"]),
                     _csv_safe(r["status"]),
                     _csv_safe(r["consignor_name"]),
                     _csv_safe(r["consignor_city"]),
@@ -959,7 +967,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     """
                     INSERT INTO shipments (
                         awb, booking_date, booking_type, shipment_type, courier_company,
-                        shipment_mode, content_type, service_type, status, delivery_date, branch,
+                        shipment_mode, content_type, service_type, vehicle_number, vehicle_type,
+                        status, delivery_date, branch,
                         consignor_name, consignor_phone, consignor_email, consignor_address,
                         consignor_city, consignor_state, consignor_country, consignor_pincode,
                         receiver_name, receiver_phone, receiver_email, receiver_address,
@@ -971,7 +980,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         is_sample, created_by, created_at, updated_at
                     ) VALUES (
                         ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?,
+                        ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -985,7 +995,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     """,
                     (
                         data["awb"], data["booking_date"], data["booking_type"], data["shipment_type"], data["courier_company"],
-                        data["shipment_mode"], data["content_type"], data["service_type"], data["status"], data["delivery_date"], data["branch"],
+                        data["shipment_mode"], data["content_type"], data["service_type"], data["vehicle_number"], data["vehicle_type"],
+                        data["status"], data["delivery_date"], data["branch"],
                         data["consignor_name"], data["consignor_phone"], data["consignor_email"], data["consignor_address"],
                         data["consignor_city"], data["consignor_state"], data["consignor_country"], data["consignor_pincode"],
                         data["receiver_name"], data["receiver_phone"], data["receiver_email"], data["receiver_address"],
@@ -1080,7 +1091,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     """
                     UPDATE shipments SET
                         awb = ?, booking_date = ?, booking_type = ?, shipment_type = ?, courier_company = ?,
-                        shipment_mode = ?, content_type = ?, service_type = ?, status = ?, delivery_date = ?, branch = ?,
+                        shipment_mode = ?, content_type = ?, service_type = ?, vehicle_number = ?, vehicle_type = ?,
+                        status = ?, delivery_date = ?, branch = ?,
                         consignor_name = ?, consignor_phone = ?, consignor_email = ?, consignor_address = ?,
                         consignor_city = ?, consignor_state = ?, consignor_country = ?, consignor_pincode = ?,
                         receiver_name = ?, receiver_phone = ?, receiver_email = ?, receiver_address = ?,
@@ -1094,7 +1106,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     """,
                     (
                         data["awb"], data["booking_date"], data["booking_type"], data["shipment_type"], data["courier_company"],
-                        data["shipment_mode"], data["content_type"], data["service_type"], data["status"], delivery_date, data["branch"],
+                        data["shipment_mode"], data["content_type"], data["service_type"], data["vehicle_number"], data["vehicle_type"],
+                        data["status"], delivery_date, data["branch"],
                         data["consignor_name"], data["consignor_phone"], data["consignor_email"], data["consignor_address"],
                         data["consignor_city"], data["consignor_state"], data["consignor_country"], data["consignor_pincode"],
                         data["receiver_name"], data["receiver_phone"], data["receiver_email"], data["receiver_address"],
@@ -1361,7 +1374,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     """
                     INSERT INTO shipments (
                         awb, booking_date, booking_type, shipment_type, courier_company,
-                        shipment_mode, content_type, service_type, status, delivery_date, branch,
+                        shipment_mode, content_type, service_type, vehicle_number, vehicle_type,
+                        status, delivery_date, branch,
                         consignor_name, consignor_phone, consignor_email, consignor_address,
                         consignor_city, consignor_state, consignor_country, consignor_pincode,
                         receiver_name, receiver_phone, receiver_email, receiver_address,
@@ -1372,7 +1386,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         is_sample, created_by, created_at, updated_at
                     ) VALUES (
                         ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?,
+                        ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -1385,7 +1400,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     """,
                     (
                         data["awb"], data["booking_date"], data["booking_type"], data["shipment_type"], data["courier_company"],
-                        data["shipment_mode"], data["content_type"], data["service_type"], data["status"], data["delivery_date"], data["branch"],
+                        data["shipment_mode"], data["content_type"], data["service_type"], data["vehicle_number"], data["vehicle_type"],
+                        data["status"], data["delivery_date"], data["branch"],
                         data["consignor_name"], data["consignor_phone"], data["consignor_email"], data["consignor_address"],
                         data["consignor_city"], data["consignor_state"], data["consignor_country"], data["consignor_pincode"],
                         data["receiver_name"], data["receiver_phone"], data["receiver_email"], data["receiver_address"],

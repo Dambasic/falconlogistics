@@ -16,10 +16,12 @@ from db import (
     VALID_SHIPMENT_MODES,
     VALID_SHIPMENT_TYPES,
     VALID_STATUSES,
+    VALID_VEHICLE_TYPES,
 )
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 AWB_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-_/]{2,39}$")
+VEHICLE_NO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 \-_/]{1,23}$")
 INDIAN_PIN_RE = re.compile(r"^\d{6}$")
 INTL_PIN_RE = re.compile(r"^[A-Za-z0-9\- ]{3,12}$")
 
@@ -300,6 +302,20 @@ def validate_shipment_payload(
 
     data["branch"] = clean_str(payload.get("branch")) or "Pune"
 
+    vehicle_number = clean_str(payload.get("vehicle_number")).upper()
+    if vehicle_number and not VEHICLE_NO_RE.match(vehicle_number):
+        errors["vehicle_number"] = "Vehicle number must be 2–24 letters, digits, spaces, or hyphens."
+    data["vehicle_number"] = vehicle_number
+
+    raw_vehicle_type = clean_str(payload.get("vehicle_type"))
+    if raw_vehicle_type:
+        matched_vtype = next((v for v in VALID_VEHICLE_TYPES if v.lower() == raw_vehicle_type.lower()), None)
+        if not matched_vtype:
+            errors["vehicle_type"] = f"Vehicle type must be one of: {', '.join(VALID_VEHICLE_TYPES)}."
+        data["vehicle_type"] = matched_vtype or raw_vehicle_type
+    else:
+        data["vehicle_type"] = ""
+
     # Sender (Consignor)
     data["consignor_name"] = clean_str(payload.get("consignor_name"))
     if not data["consignor_name"]:
@@ -491,6 +507,20 @@ def validate_user_payload(payload: dict[str, Any], *, is_create: bool = True) ->
         errors["phone"] = "Enter a valid phone number (7–15 digits)."
 
     data["branch"] = clean_str(payload.get("branch")) or "Pune"
+
+    vehicle_number = clean_str(payload.get("vehicle_number")).upper()
+    if vehicle_number and not VEHICLE_NO_RE.match(vehicle_number):
+        errors["vehicle_number"] = "Vehicle number must be 2–24 letters, digits, spaces, or hyphens."
+    data["vehicle_number"] = vehicle_number
+
+    raw_vehicle_type = clean_str(payload.get("vehicle_type"))
+    if raw_vehicle_type:
+        matched_vtype = next((v for v in VALID_VEHICLE_TYPES if v.lower() == raw_vehicle_type.lower()), None)
+        if not matched_vtype:
+            errors["vehicle_type"] = f"Vehicle type must be one of: {', '.join(VALID_VEHICLE_TYPES)}."
+        data["vehicle_type"] = matched_vtype or raw_vehicle_type
+    else:
+        data["vehicle_type"] = ""
 
     role = clean_str(payload.get("role")).lower()
     if role not in VALID_ROLES:

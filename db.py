@@ -23,6 +23,19 @@ VALID_SHIPMENT_MODES = ("Air", "Surface", "DP")
 VALID_CONTENT_TYPES = ("DOX", "NDOX")
 VALID_SERVICE_TYPES = ("Fasttrack", "Regular")
 VALID_RISK_COVER_TYPES = ("Client", "Company", "No Risk")
+VALID_VEHICLE_TYPES = (
+    "Pickup",
+    "Three Wheeler Tempo",
+    "Tata Ace / Mini Truck",
+    "14ft Canter",
+    "17ft / 19ft Truck",
+    "20ft / 24ft Container",
+    "32ft SXL / MXL",
+    "Two Wheeler",
+    "Delivery Van",
+    "Air Cargo",
+    "Other",
+)
 VALID_STATUSES = (
     "Booked",
     "Picked Up",
@@ -134,7 +147,7 @@ CREATE TABLE IF NOT EXISTS settings (
     workspace_name TEXT NOT NULL DEFAULT 'Falcon Logistics',
     support_email TEXT NOT NULL DEFAULT 'fcspmp@gmail.com',
     support_phone TEXT NOT NULL DEFAULT '+91 9028 63 7494',
-    support_address TEXT NOT NULL DEFAULT '#422/2217, Sant Tukaramnagar Pimpri, Pune-18, Maharashtra, India',
+    support_address TEXT NOT NULL DEFAULT 'Kashish Pride, Spine Road, Moshi, Pune, India - 412105',
     default_branch TEXT NOT NULL DEFAULT 'Pune',
     default_mode TEXT NOT NULL DEFAULT 'Air',
     default_service TEXT NOT NULL DEFAULT 'Fasttrack',
@@ -177,6 +190,8 @@ CREATE TABLE IF NOT EXISTS shipments (
     shipment_mode TEXT NOT NULL DEFAULT 'Air',
     content_type TEXT NOT NULL DEFAULT 'NDOX',
     service_type TEXT NOT NULL DEFAULT 'Fasttrack',
+    vehicle_number TEXT NOT NULL DEFAULT '',
+    vehicle_type TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'Booked',
     delivery_date TEXT NOT NULL DEFAULT '',
     branch TEXT NOT NULL DEFAULT 'Pune',
@@ -261,6 +276,11 @@ def init_db(db_path: str | Path | None = None) -> None:
             )
         if "hero_bg_stored_name" not in cols:
             conn.execute("ALTER TABLE settings ADD COLUMN hero_bg_stored_name TEXT NULL")
+        shipment_cols = {row["name"] for row in conn.execute("PRAGMA table_info(shipments)").fetchall()}
+        if "vehicle_number" not in shipment_cols:
+            conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_number TEXT NOT NULL DEFAULT ''")
+        if "vehicle_type" not in shipment_cols:
+            conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_type TEXT NOT NULL DEFAULT ''")
         now = utc_now_iso()
         default_slides = [
             (
@@ -302,11 +322,17 @@ def init_db(db_path: str | Path | None = None) -> None:
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)",
                 (now,),
             )
-        cur = conn.execute("SELECT id FROM settings WHERE id = 1")
-        if cur.fetchone() is None:
+        cur = conn.execute("SELECT id, support_address FROM settings WHERE id = 1")
+        row = cur.fetchone()
+        if row is None:
             conn.execute(
                 "INSERT INTO settings (id, updated_at) VALUES (1, ?)",
                 (now,),
+            )
+        elif "422/2217" in (row["support_address"] or ""):
+            conn.execute(
+                "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
+                ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
             )
         conn.commit()
     finally:
