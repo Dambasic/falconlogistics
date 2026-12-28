@@ -40,7 +40,7 @@ enum class AppTab {
 data class FalconUiState(
   val initializing: Boolean = true,
   val user: UserSession? = null,
-  val serverUrl: String = FalconApiClient.DEFAULT_LAN_URL,
+  val serverUrl: String = FalconApiClient.BASE_URL,
   val serverReachable: Boolean? = null,
   val serverStatusText: String = "",
   val activeTab: AppTab = AppTab.OVERVIEW,
@@ -87,35 +87,22 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
     _ui.update { it.copy(toastMessage = msg) }
   }
 
-  fun updateServerUrl(url: String) {
-    val clean = api.setServerUrl(url)
-    _ui.update {
-      it.copy(
-        serverUrl = clean,
-        serverReachable = null,
-        serverStatusText = "Server set to $clean",
-        user = if (clean != it.serverUrl) null else it.user,
-      )
-    }
-    testServerConnection()
-  }
-
   fun testServerConnection() {
     viewModelScope.launch {
-      _ui.update { it.copy(serverStatusText = "Checking connection...") }
+      _ui.update { it.copy(serverStatusText = "Checking live connection...") }
       try {
         val ok = api.healthCheck()
         _ui.update {
           it.copy(
             serverReachable = ok,
-            serverStatusText = if (ok) "Connected to live Falcon server" else "Server returned unhealthy status",
+            serverStatusText = if (ok) "Connected to Falcon Cloud (Live)" else "Server returned unhealthy status",
           )
         }
       } catch (e: Exception) {
         _ui.update {
           it.copy(
             serverReachable = false,
-            serverStatusText = "Unreachable: ${e.message ?: "Check Wi-Fi & server URL"}",
+            serverStatusText = "Unreachable: ${e.message ?: "Check internet connection"}",
           )
         }
       }

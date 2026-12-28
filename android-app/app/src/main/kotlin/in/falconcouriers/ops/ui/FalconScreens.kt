@@ -214,8 +214,6 @@ fun FalconRootApp(vm: FalconViewModel) {
 private fun AuthAndTrackScreen(state: FalconUiState, vm: FalconViewModel) {
   var email by remember { mutableStateOf("admin@falconlogistics.local") }
   var password by remember { mutableStateOf("") }
-  var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
-  var showServerConfig by remember { mutableStateOf(false) }
   var trackAwb by remember { mutableStateOf("") }
 
   Column(
@@ -300,67 +298,6 @@ private fun AuthAndTrackScreen(state: FalconUiState, vm: FalconViewModel) {
             Spacer(modifier = Modifier.width(8.dp))
           }
           Text("Sign in to Operations", fontWeight = FontWeight.Bold)
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            "Server: ${state.serverUrl}",
-            fontSize = 11.sp,
-            color = FalconMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          OutlinedButton(
-            onClick = { showServerConfig = !showServerConfig },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-          ) {
-            Text(if (showServerConfig) "Hide Server" else "Change Server", fontSize = 11.sp)
-          }
-        }
-
-        if (showServerConfig) {
-          HorizontalDivider(color = FalconBorder)
-          OutlinedTextField(
-            value = serverInput,
-            onValueChange = { serverInput = it },
-            label = { Text("Website / Backend URL") },
-            placeholder = { Text("http://192.168.1.100:5050 or https://...") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            OutlinedButton(onClick = {
-              serverInput = FalconApiClient.DEFAULT_LAN_URL
-              vm.updateServerUrl(serverInput)
-            }) {
-              Text("Wi-Fi LAN (5050)", fontSize = 11.sp)
-            }
-            OutlinedButton(onClick = {
-              serverInput = FalconApiClient.EMULATOR_URL
-              vm.updateServerUrl(serverInput)
-            }) {
-              Text("Emulator (10.0.2.2)", fontSize = 11.sp)
-            }
-            Button(
-              onClick = { vm.updateServerUrl(serverInput) },
-              colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),
-            ) {
-              Text("Save & Test", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-          }
-          if (state.serverStatusText.isNotBlank()) {
-            Text(
-              state.serverStatusText,
-              fontSize = 12.sp,
-              color = if (state.serverReachable == true) FalconGreen else FalconRed,
-              fontWeight = FontWeight.SemiBold,
-            )
-          }
         }
       }
     }
@@ -986,7 +923,6 @@ private fun ScanAwbTab(state: FalconUiState, vm: FalconViewModel) {
 @Composable
 private fun SettingsTab(state: FalconUiState, vm: FalconViewModel) {
   val context = LocalContext.current
-  var serverInput by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
   val user = state.user
 
   Column(
@@ -1014,38 +950,17 @@ private fun SettingsTab(state: FalconUiState, vm: FalconViewModel) {
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Website & Database Sync URL", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = FalconPurple)
+        Text("Live Cloud Sync", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = FalconPurple)
         Text(
-          "Point this APK to your running Falcon Logistics website so all shipments, scans, and POD receipts stay synced.",
+          "This app is synced directly with the live Falcon Logistics portal. Every booking, scan update, and POD photo appears immediately on the web.",
           fontSize = 12.sp,
           color = FalconMuted,
         )
-        OutlinedTextField(
-          value = serverInput,
-          onValueChange = { serverInput = it },
-          label = { Text("Server Base URL") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-          OutlinedButton(onClick = {
-            serverInput = FalconApiClient.DEFAULT_LAN_URL
-            vm.updateServerUrl(serverInput)
-          }) {
-            Text("Wi-Fi LAN", fontSize = 12.sp)
-          }
-          OutlinedButton(onClick = {
-            serverInput = FalconApiClient.EMULATOR_URL
-            vm.updateServerUrl(serverInput)
-          }) {
-            Text("Emulator", fontSize = 12.sp)
-          }
-          Button(
-            onClick = { vm.updateServerUrl(serverInput) },
-            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
-          ) {
-            Text("Save & Test", fontSize = 12.sp)
-          }
+        Button(
+          onClick = { vm.testServerConnection() },
+          colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+        ) {
+          Text("Check Connection", fontSize = 12.sp)
         }
         if (state.serverStatusText.isNotBlank()) {
           Text(
@@ -1060,7 +975,7 @@ private fun SettingsTab(state: FalconUiState, vm: FalconViewModel) {
 
     Button(
       onClick = {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("${state.serverUrl}/app"))
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("${FalconApiClient.BASE_URL}/app"))
         context.startActivity(intent)
       },
       colors = ButtonDefaults.buttonColors(containerColor = FalconCoral, contentColor = FalconInk),

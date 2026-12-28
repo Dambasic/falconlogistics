@@ -22,57 +22,37 @@ class FalconApiClient(context: Context) {
   private var csrfToken: String = ""
 
   companion object {
-    const val DEFAULT_LAN_URL = "http://192.168.1.100:5050"
-    const val EMULATOR_URL = "http://10.0.2.2:5050"
+    const val BASE_URL = "https://falconlogistics-winj.vercel.app"
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_COOKIE_HEADER = "cookie_header"
     private const val KEY_CSRF = "csrf_token"
   }
 
   init {
-    val savedCookie = prefs.getString(KEY_COOKIE_HEADER, "") ?: ""
-    if (savedCookie.isNotBlank()) {
-      savedCookie.split(";").forEach { part ->
-        val idx = part.indexOf('=')
-        if (idx > 0) {
-          val k = part.substring(0, idx).trim()
-          val v = part.substring(idx + 1).trim()
-          if (k.isNotBlank()) cookies[k] = v
-        }
-      }
-    }
-    csrfToken = prefs.getString(KEY_CSRF, "") ?: ""
-  }
-
-  fun getServerUrl(): String {
-    val saved = prefs.getString(KEY_SERVER_URL, DEFAULT_LAN_URL)?.trim().orEmpty()
-    return normalizeUrl(if (saved.isBlank()) DEFAULT_LAN_URL else saved)
-  }
-
-  fun setServerUrl(raw: String): String {
-    val clean = normalizeUrl(raw)
-    if (clean != getServerUrl()) {
-      cookies.clear()
-      csrfToken = ""
+    val previousUrl = prefs.getString(KEY_SERVER_URL, "") ?: ""
+    if (previousUrl != BASE_URL) {
       prefs.edit()
-        .putString(KEY_SERVER_URL, clean)
+        .putString(KEY_SERVER_URL, BASE_URL)
         .remove(KEY_COOKIE_HEADER)
         .remove(KEY_CSRF)
         .apply()
     } else {
-      prefs.edit().putString(KEY_SERVER_URL, clean).apply()
+      val savedCookie = prefs.getString(KEY_COOKIE_HEADER, "") ?: ""
+      if (savedCookie.isNotBlank()) {
+        savedCookie.split(";").forEach { part ->
+          val idx = part.indexOf('=')
+          if (idx > 0) {
+            val k = part.substring(0, idx).trim()
+            val v = part.substring(idx + 1).trim()
+            if (k.isNotBlank()) cookies[k] = v
+          }
+        }
+      }
+      csrfToken = prefs.getString(KEY_CSRF, "") ?: ""
     }
-    return clean
   }
 
-  private fun normalizeUrl(raw: String): String {
-    var u = raw.trim().trimEnd('/')
-    if (u.isBlank()) return DEFAULT_LAN_URL
-    if (!u.startsWith("http://") && !u.startsWith("https://")) {
-      u = "http://$u"
-    }
-    return u
-  }
+  fun getServerUrl(): String = BASE_URL
 
   private fun persistAuthCookies() {
     val header = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
