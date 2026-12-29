@@ -29,6 +29,7 @@ data class ShipmentSummary(
   val rate: Double?,
   val vehicleNumber: String = "",
   val vehicleType: String = "",
+  val archivedAt: String? = null,
 )
 
 data class StatusEvent(
@@ -85,6 +86,7 @@ data class ShipmentDetail(
   val hasReceipt: Boolean,
   val receiptOriginalName: String?,
   val receiptUrl: String?,
+  val archivedAt: String? = null,
   val events: List<StatusEvent>,
 )
 

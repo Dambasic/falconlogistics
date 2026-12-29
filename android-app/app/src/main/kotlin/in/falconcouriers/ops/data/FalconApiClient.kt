@@ -311,9 +311,9 @@ class FalconApiClient(context: Context) {
     )
   }
 
-  suspend fun listShipments(query: String = "", status: String = ""): List<ShipmentSummary> {
+  suspend fun listShipments(query: String = "", status: String = "", archived: Boolean = false): List<ShipmentSummary> {
     val params = buildList {
-      add("archived=0")
+      add("archived=${if (archived) "1" else "0"}")
       if (query.isNotBlank()) add("q=${URLEncoder.encode(query.trim(), "UTF-8")}")
       if (status.isNotBlank()) add("status=${URLEncoder.encode(status.trim(), "UTF-8")}")
     }.joinToString("&")
@@ -336,6 +336,7 @@ class FalconApiClient(context: Context) {
             rate = if (s.isNull("rate")) null else s.optDouble("rate"),
             vehicleNumber = s.optString("vehicle_number"),
             vehicleType = s.optString("vehicle_type"),
+            archivedAt = if (s.isNull("archived_at")) null else s.optString("archived_at").takeIf { it.isNotBlank() },
           )
         )
       }
@@ -410,6 +411,18 @@ class FalconApiClient(context: Context) {
     val res = uploadMultipart("/api/shipments/$id/receipt", "receipt", filename, mimeType, bytes)
     val s = res.optJSONObject("shipment")
     return if (s != null) parseShipmentDetail(s) else getShipment(id)
+  }
+
+  suspend fun archiveShipment(id: Int) {
+    requestJson("/api/shipments/$id/archive", method = "POST", body = JSONObject())
+  }
+
+  suspend fun restoreShipment(id: Int) {
+    requestJson("/api/shipments/$id/restore", method = "POST", body = JSONObject())
+  }
+
+  suspend fun deleteShipmentPermanently(id: Int) {
+    requestJson("/api/shipments/$id", method = "DELETE")
   }
 
   suspend fun publicTrack(awb: String): PublicTrackingResult {
@@ -493,6 +506,7 @@ class FalconApiClient(context: Context) {
       hasReceipt = s.optBoolean("has_receipt", false),
       receiptOriginalName = if (s.isNull("receipt_original_name")) null else s.optString("receipt_original_name"),
       receiptUrl = if (s.isNull("receipt_url")) null else s.optString("receipt_url"),
+      archivedAt = if (s.isNull("archived_at")) null else s.optString("archived_at").takeIf { it.isNotBlank() },
       events = parseEvents(s.optJSONArray("events")),
     )
   }

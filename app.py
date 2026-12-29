@@ -1384,6 +1384,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             conn.execute("UPDATE shipments SET archived_at = NULL, updated_at = ? WHERE id = ?", (now, shipment_id))
         return jsonify({"ok": True}), 200
 
+    @app.delete("/api/shipments/<int:shipment_id>")
+    @role_required("admin", "operator")
+    def delete_shipment_permanently(shipment_id: int) -> tuple[Response, int]:
+        """Permanently delete an archived shipment, its timeline events, and its receipt blob/file."""
+        conn = get_db()
+        existing = conn.execute(
+            "SELECT id, awb, archived_at, receipt_stored_name FROM shipments WHERE id = ?",
+            (shipment_id,),
+        ).fetchone()
+        if existing is None:
+            return jsonify({"error": "Shipment not found."}), 404
+        if not existing["archived_at"]:
+            return jsonify({"error": "Archive the shipment first before deleting it permanently."}), 400
+
+        stored_receipt = existing["receipt_stored_name"]
+        with transaction(conn):
+            delete_media_blob(conn, stored_receipt)
+            conn.execute("DELETE FROM shipment_status_events WHERE shipment_id = ?", (shipment_id,))
+            conn.execute("DELETE FROM shipments WHERE id = ?", (shipment_id,))
+        _delete_receipt_on_disk(stored_receipt)
+        return jsonify({"ok": True, "deleted_id": shipment_id, "awb": existing["awb"]}), 200
+
     # ---------- Bulk Excel Import ----------
 
     @app.post("/api/shipments/import/preview")

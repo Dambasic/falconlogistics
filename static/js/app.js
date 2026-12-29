@@ -870,6 +870,10 @@ document.addEventListener("DOMContentLoaded", () => {
     loadShipments();
   });
 
+  document.getElementById("filter-archived").addEventListener("change", () => {
+    loadShipments();
+  });
+
   document.getElementById("filter-reset-btn").addEventListener("click", () => {
     document.getElementById("filter-q").value = "";
     document.getElementById("filter-status").value = "All";
@@ -1512,9 +1516,14 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("detail-billt-btn").onclick = () => openDocumentPreview(s, "billt");
     const editBtn = document.getElementById("detail-edit-btn");
     const archBtn = document.getElementById("detail-archive-btn");
+    const delBtn = document.getElementById("detail-delete-btn");
     editBtn.hidden = !canWrite;
     archBtn.hidden = !canWrite;
     archBtn.textContent = s.archived_at ? "Restore shipment" : "Archive";
+    archBtn.className = s.archived_at ? "btn btn-secondary" : "btn btn-danger";
+    if (delBtn) {
+      delBtn.hidden = !(canWrite && Boolean(s.archived_at));
+    }
   }
 
   // ---------- Row 3-Dots Action Menu ----------
@@ -1645,13 +1654,28 @@ document.addEventListener("DOMContentLoaded", () => {
       isArchived ? "Restore Shipment" : "Archive Shipment",
       isArchived
         ? `Restore ${shipment.awb} back to active shipments?`
-        : `Archive ${shipment.awb}? Archived shipments are hidden from public tracking and default lists.`,
+        : `Archive ${shipment.awb}? Archived shipments are hidden from public tracking and default lists, though their records remain in the database until deleted permanently.`,
       async () => {
         await apiFetch(`/api/shipments/${shipment.id}/${isArchived ? "restore" : "archive"}`, { method: "POST" });
         if (state.activeDetailShipment && state.activeDetailShipment.id === shipment.id) {
           closeDialog("detail-dialog");
         }
         showToast(isArchived ? "Shipment restored." : "Shipment archived.", "success");
+        refreshActiveViews();
+      }
+    );
+  }
+
+  function promptShipmentPermanentDelete(shipment) {
+    confirmAction(
+      "Delete Shipment Permanently",
+      `Permanently delete ${shipment.awb}? This will erase the shipment, all status history, and any uploaded receipt from the database forever. This action cannot be undone.`,
+      async () => {
+        await apiFetch(`/api/shipments/${shipment.id}`, { method: "DELETE" });
+        if (state.activeDetailShipment && state.activeDetailShipment.id === shipment.id) {
+          closeDialog("detail-dialog");
+        }
+        showToast(`Shipment ${shipment.awb} deleted permanently.`, "success");
         refreshActiveViews();
       }
     );
@@ -1704,6 +1728,14 @@ document.addEventListener("DOMContentLoaded", () => {
         () => promptShipmentArchiveToggle(shipment),
         isArchived ? "" : "is-danger"
       );
+      if (isArchived) {
+        addActionButton(
+          "archive",
+          "Delete permanently",
+          () => promptShipmentPermanentDelete(shipment),
+          "is-danger"
+        );
+      }
     }
 
     const trackItem = el(
@@ -1970,6 +2002,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const s = state.activeDetailShipment;
     if (!s) return;
     promptShipmentArchiveToggle(s);
+  });
+
+  document.getElementById("detail-delete-btn").addEventListener("click", () => {
+    const s = state.activeDetailShipment;
+    if (!s) return;
+    promptShipmentPermanentDelete(s);
   });
 
   // ---------- Create / Edit Shipment Form ----------

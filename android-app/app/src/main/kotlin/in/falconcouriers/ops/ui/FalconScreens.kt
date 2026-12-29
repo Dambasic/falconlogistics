@@ -43,7 +43,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.graphics.asImageBitmap
 import android.graphics.Bitmap
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +69,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -187,6 +190,8 @@ fun FalconRootApp(vm: FalconViewModel) {
       },
       onOpenInvoice = { vm.exportShipmentDocument(detail, DocumentKind.INVOICE) },
       onOpenBillT = { vm.exportShipmentDocument(detail, DocumentKind.BILLT) },
+      onToggleArchive = { vm.archiveOrRestoreShipment(detail) },
+      onDeletePermanently = { vm.deleteShipmentPermanently(detail) },
     )
   }
 
@@ -610,6 +615,27 @@ private fun ShipmentsTab(state: FalconUiState, vm: FalconViewModel) {
         },
       )
 
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+          selected = !state.showArchived,
+          onClick = { vm.setShowArchived(false) },
+          label = { Text("Active", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = FalconPurple,
+            selectedLabelColor = Color.White,
+          ),
+        )
+        FilterChip(
+          selected = state.showArchived,
+          onClick = { vm.setShowArchived(true) },
+          label = { Text("Archived", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = FalconCoral,
+            selectedLabelColor = FalconInk,
+          ),
+        )
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1010,11 +1036,15 @@ private fun ShipmentDetailDialog(
   onUploadReceipt: (Uri) -> Unit,
   onOpenInvoice: () -> Unit,
   onOpenBillT: () -> Unit,
+  onToggleArchive: () -> Unit,
+  onDeletePermanently: () -> Unit,
 ) {
   val context = LocalContext.current
+  val isArchived = !shipment.archivedAt.isNullOrBlank()
   var selectedStatus by remember(shipment.id, shipment.status) { mutableStateOf(shipment.status) }
   var locInput by remember(shipment.id) { mutableStateOf(shipment.branch) }
   var noteInput by remember(shipment.id) { mutableStateOf("") }
+  var confirmPermanentDelete by remember(shipment.id) { mutableStateOf(false) }
 
   var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
   val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -1256,9 +1286,55 @@ private fun ShipmentDetailDialog(
           ) {
             Text("Open Public Tracking on Web")
           }
+
+          if (canWrite) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+              OutlinedButton(
+                onClick = onToggleArchive,
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(if (isArchived) "Restore Shipment" else "Archive Shipment", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+              }
+              if (isArchived) {
+                Button(
+                  onClick = { confirmPermanentDelete = true },
+                  colors = ButtonDefaults.buttonColors(containerColor = FalconRed, contentColor = Color.White),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text("Delete Permanently", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+            }
+          }
         }
       }
     }
+  }
+
+  if (confirmPermanentDelete) {
+    AlertDialog(
+      onDismissRequest = { confirmPermanentDelete = false },
+      title = { Text("Delete Permanently?") },
+      text = {
+        Text("Permanently delete ${shipment.awb}? This erases the shipment, status timeline, and any uploaded receipt forever and cannot be undone.")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            confirmPermanentDelete = false
+            onDeletePermanently()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = FalconRed, contentColor = Color.White),
+        ) {
+          Text("Delete Forever")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmPermanentDelete = false }) {
+          Text("Cancel")
+        }
+      },
+    )
   }
 }
 

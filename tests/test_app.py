@@ -390,3 +390,79 @@ def test_postgres_sql_translator():
     sql_search, ret2 = sqlite_to_pg_sql("SELECT * FROM shipments WHERE awb LIKE ? AND receiver_name LIKE ?")
     assert ret2 is False
     assert sql_search == "SELECT * FROM shipments WHERE awb ILIKE %s AND receiver_name ILIKE %s"
+
+
+def test_archive_and_permanent_delete_shipment(client):
+    csrf = _login_admin(client)
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+    created_res = client.post(
+        "/api/shipments",
+        data={
+            "awb": "FLC-DEL-9901",
+            "booking_date": "2026-12-28",
+            "booking_type": "Cash",
+            "shipment_type": "Domestic",
+            "courier_company": "Falcon",
+            "shipment_mode": "Air",
+            "content_type": "NDOX",
+            "service_type": "Fasttrack",
+            "status": "Booked",
+            "consignor_name": "Sender Co",
+            "consignor_city": "Pune",
+            "consignor_pincode": "411017",
+            "receiver_name": "Receiver Co",
+            "receiver_city": "Mumbai",
+            "receiver_pincode": "400001",
+            "pieces": "1",
+            "actual_weight": "2.0",
+            "rate": "400",
+            "receipt": (io.BytesIO(png_bytes), "del-pod.png"),
+        },
+        headers={"X-CSRF-Token": csrf},
+        content_type="multipart/form-data",
+    )
+    assert created_res.status_code == 201
+    created = created_res.get_json()
+    sid = created["id"]
+
+    # Active shipment cannot be permanently deleted before archiving
+    premature = client.delete(f"/api/shipments/{sid}", headers={"X-CSRF-Token": csrf})
+    assert premature.status_code == 400
+
+    # Archive first and verify receipt blob exists in DB
+    arch = client.post(f"/api/shipments/{sid}/archive", headers={"X-CSRF-Token": csrf})
+    assert arch.status_code == 200
+    assert client.get(f"/api/shipments/{sid}").get_json()["archived_at"] is not None
+
+    from db import get_connection
+    with client.application.app_context():
+        conn = get_connection(client.application.config["DATABASE_PATH"])
+        try:
+            stored_name = conn.execute("SELECT receipt_stored_name FROM shipments WHERE id = ?", (sid,)).fetchone()[0]
+            assert stored_name
+            assert conn.execute("SELECT COUNT(*) FROM media_blobs WHERE stored_name = ?", (stored_name,)).fetchone()[0] == 1
+        finally:
+            conn.close()
+
+    # Permanently delete archived shipment
+    perm = client.delete(f"/api/shipments/{sid}", headers={"X-CSRF-Token": csrf})
+    assert perm.status_code == 200
+    assert perm.get_json()["ok"] is True
+
+    # Gone completely from API & receipt route
+    assert client.get(f"/api/shipments/{sid}").status_code == 404
+    assert client.get(f"/api/shipments/{sid}/receipt").status_code == 404
+    assert client.get("/api/public/track/FLC-DEL-9901").status_code == 404
+    listed_all = client.get("/api/shipments?archived=all").get_json()["shipments"]
+    assert all(s["id"] != sid for s in listed_all)
+
+    # Verify DB rows, timeline events, and media_blobs are completely purged
+    with client.application.app_context():
+        conn = get_connection(client.application.config["DATABASE_PATH"])
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM shipments WHERE id = ?", (sid,)).fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM shipment_status_events WHERE shipment_id = ?", (sid,)).fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM media_blobs WHERE stored_name = ?", (stored_name,)).fetchone()[0] == 0
+        finally:
+            conn.close()

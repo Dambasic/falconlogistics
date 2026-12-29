@@ -50,6 +50,7 @@ data class FalconUiState(
   val shipments: List<ShipmentSummary> = emptyList(),
   val searchQuery: String = "",
   val statusFilter: String = "",
+  val showArchived: Boolean = false,
   val isSyncing: Boolean = false,
   val lastSyncedLabel: String = "",
   val selectedShipment: ShipmentDetail? = null,
@@ -199,7 +200,7 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
       if (!silent) _ui.update { it.copy(isSyncing = true) }
       try {
         val dash = api.getDashboard()
-        val list = api.listShipments(_ui.value.searchQuery, _ui.value.statusFilter)
+        val list = api.listShipments(_ui.value.searchQuery, _ui.value.statusFilter, _ui.value.showArchived)
         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         _ui.update {
           it.copy(
@@ -233,6 +234,51 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
   fun setStatusFilter(status: String) {
     _ui.update { it.copy(statusFilter = status) }
     refreshWorkspaceData(silent = true)
+  }
+
+  fun setShowArchived(archived: Boolean) {
+    _ui.update { it.copy(showArchived = archived) }
+    refreshWorkspaceData(silent = true)
+  }
+
+  fun archiveOrRestoreShipment(shipment: ShipmentDetail) {
+    viewModelScope.launch {
+      val wasArchived = !shipment.archivedAt.isNullOrBlank()
+      try {
+        if (wasArchived) {
+          api.restoreShipment(shipment.id)
+        } else {
+          api.archiveShipment(shipment.id)
+        }
+        _ui.update {
+          it.copy(
+            selectedShipment = null,
+            toastMessage = if (wasArchived) "${shipment.awb} restored to active shipments" else "${shipment.awb} moved to Archive",
+          )
+        }
+        refreshWorkspaceData(silent = true)
+      } catch (e: Exception) {
+        showToast(e.message ?: "Action failed")
+      }
+    }
+  }
+
+  fun deleteShipmentPermanently(shipment: ShipmentDetail) {
+    viewModelScope.launch {
+      try {
+        api.deleteShipmentPermanently(shipment.id)
+        _ui.update {
+          it.copy(
+            selectedShipment = null,
+            scannedShipment = if (it.scannedShipment?.id == shipment.id) null else it.scannedShipment,
+            toastMessage = "${shipment.awb} permanently deleted",
+          )
+        }
+        refreshWorkspaceData(silent = true)
+      } catch (e: Exception) {
+        showToast(e.message ?: "Permanent delete failed")
+      }
+    }
   }
 
   fun openShipmentDetail(id: Int) {
