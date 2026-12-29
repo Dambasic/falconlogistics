@@ -84,7 +84,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import org.json.JSONObject
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -107,6 +109,8 @@ import `in`.falconcouriers.ops.data.AppOptions
 import `in`.falconcouriers.ops.data.BoxDimension
 import `in`.falconcouriers.ops.data.CreateShipmentDraft
 import `in`.falconcouriers.ops.data.FalconApiClient
+import `in`.falconcouriers.ops.data.InvoiceEntry
+import `in`.falconcouriers.ops.data.ParcelEntry
 import `in`.falconcouriers.ops.data.ShipmentDetail
 import `in`.falconcouriers.ops.data.ShipmentSummary
 import `in`.falconcouriers.ops.ui.theme.FalconAmber
@@ -191,6 +195,8 @@ fun FalconRootApp(vm: FalconViewModel) {
       },
       onOpenInvoice = { vm.exportShipmentDocument(detail, DocumentKind.INVOICE) },
       onOpenBillT = { vm.exportShipmentDocument(detail, DocumentKind.BILLT) },
+      onDownloadSingleInvoicePdf = { idx, inv, ctx -> vm.exportSingleInvoicePdf(idx, inv, ctx) },
+      onDownloadAllInvoicesZip = { invs, ctx -> vm.exportAllInvoicesZip(invs, ctx) },
       onToggleArchive = { vm.archiveOrRestoreShipment(detail) },
       onDeletePermanently = { vm.deleteShipmentPermanently(detail) },
     )
@@ -209,8 +215,11 @@ fun FalconRootApp(vm: FalconViewModel) {
         existing = state.editingShipment,
         options = state.options,
         defaultBranch = state.user?.branch ?: "Pune",
+        isGeneratingPdf = state.isGeneratingPdf,
         onDismiss = { vm.closeCreateShipment() },
         onSave = { draft -> vm.saveShipment(state.editingShipment?.id, draft) },
+        onDownloadSingleInvoicePdf = { idx, inv, ctx -> vm.exportSingleInvoicePdf(idx, inv, ctx) },
+        onDownloadAllInvoicesZip = { invs, ctx -> vm.exportAllInvoicesZip(invs, ctx) },
       )
     }
   }
@@ -1037,6 +1046,8 @@ private fun ShipmentDetailDialog(
   onUploadReceipt: (Uri) -> Unit,
   onOpenInvoice: () -> Unit,
   onOpenBillT: () -> Unit,
+  onDownloadSingleInvoicePdf: (Int, InvoiceEntry, JSONObject) -> Unit,
+  onDownloadAllInvoicesZip: (List<InvoiceEntry>, JSONObject) -> Unit,
   onToggleArchive: () -> Unit,
   onDeletePermanently: () -> Unit,
 ) {
@@ -1118,14 +1129,23 @@ private fun ShipmentDetailDialog(
             }
           }
 
-          // Package & Vehicle Meta
+          // Package, Parcels & Vehicle Meta
           Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
               Text(
-                "Pieces & Weight: ${shipment.pieces} pc · ${shipment.actualWeight} kg   |   Charge: ${formatRupees(shipment.rate)}",
+                "Boxes & Weight: ${shipment.totalBoxes} boxes · ${shipment.totalWeight} kg   |   Charge: ${formatRupees(shipment.rate)}",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
               )
+              if (shipment.parcels.isNotEmpty()) {
+                shipment.parcels.forEachIndexed { idx, p ->
+                  Text(
+                    "Parcel #${idx + 1}: ${p.length}×${p.width}×${p.height} cm · ${p.weightPerBox} kg × ${p.boxCount} = ${p.totalWeight} kg",
+                    fontSize = 12.sp,
+                    color = FalconMuted,
+                  )
+                }
+              }
               Text(
                 "Vehicle / Truck: ${
                   listOf(shipment.vehicleNumber, shipment.vehicleType).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Not assigned" }
@@ -1134,8 +1154,92 @@ private fun ShipmentDetailDialog(
                 color = FalconPurple,
                 fontWeight = FontWeight.SemiBold,
               )
+              if (shipment.customerReference.isNotBlank()) {
+                Text("Customer Ref: ${shipment.customerReference}", fontSize = 12.sp, color = FalconMuted)
+              }
               if (shipment.isCod) {
                 Text("COD Collectable: ${formatRupees(shipment.codAmount)}", fontSize = 13.sp, color = FalconAmber, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+
+          // Multiple Invoices & E-Way Bills Card
+          val detailInvoices = remember(shipment.id, shipment.invoices) {
+            shipment.invoices.filter { it.invoiceNumber.isNotBlank() || it.invoiceAmount > 0.0 }
+          }
+          if (detailInvoices.isNotEmpty()) {
+            val detailCtx = remember(shipment) {
+              JSONObject()
+                .put("awb", shipment.awb)
+                .put("tracking_number", shipment.trackingNumber)
+                .put("customer_reference", shipment.customerReference)
+                .put("booking_date", shipment.bookingDate)
+                .put("booking_type", shipment.bookingType)
+                .put("courier_company", shipment.courierCompany)
+                .put("shipment_mode", shipment.shipmentMode)
+                .put("service_type", shipment.serviceType)
+                .put("content_type", shipment.contentType)
+                .put("product_name", shipment.productName)
+                .put("branch", shipment.branch)
+                .put("consignor_name", shipment.consignorName)
+                .put("consignor_city", shipment.consignorCity)
+                .put("consignor_pincode", shipment.consignorPincode)
+                .put("consignor_phone", shipment.consignorPhone)
+                .put("consignor_address", shipment.consignorAddress)
+                .put("receiver_name", shipment.receiverName)
+                .put("receiver_city", shipment.receiverCity)
+                .put("receiver_pincode", shipment.receiverPincode)
+                .put("receiver_phone", shipment.receiverPhone)
+                .put("receiver_address", shipment.receiverAddress)
+                .put("total_boxes", shipment.totalBoxes)
+                .put("total_weight", shipment.totalWeight)
+            }
+            Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+              Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text("Invoices (${detailInvoices.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = FalconPurple)
+                    Text("Total: ${formatRupees(shipment.totalInvoiceAmount)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FalconGreen)
+                  }
+                  OutlinedButton(
+                    onClick = { onDownloadAllInvoicesZip(detailInvoices, detailCtx) },
+                    enabled = !isGeneratingPdf,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                  ) {
+                    Text("Download All (ZIP)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  }
+                }
+                detailInvoices.forEachIndexed { idx, inv ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        "#${idx + 1} · ${inv.invoiceNumber.ifBlank { "Untitled" }} — ${formatRupees(inv.invoiceAmount)}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                      )
+                      Text(
+                        "EWB: ${inv.ewayBills.joinToString(", ").ifBlank { "None" }}",
+                        fontSize = 11.sp,
+                        color = FalconMuted,
+                      )
+                    }
+                    OutlinedButton(
+                      onClick = { onDownloadSingleInvoicePdf(idx + 1, inv, detailCtx) },
+                      enabled = !isGeneratingPdf,
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                      Text("PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FalconPurple)
+                    }
+                  }
+                }
               }
             }
           }
@@ -1339,19 +1443,42 @@ private fun ShipmentDetailDialog(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class UiInvoiceDraft(
+  val number: String = "",
+  val amount: String = "",
+  val ewayBills: List<String> = listOf(""),
+)
+
+private data class UiParcelDraft(
+  val length: String = "",
+  val width: String = "",
+  val height: String = "",
+  val weightPerBox: String = "",
+  val boxes: String = "1",
+)
+
+private fun cleanNumStr(v: Double): String {
+  if (!v.isFinite() || v <= 0.0) return "0"
+  return if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ShipmentFormDialog(
   existing: ShipmentDetail?,
   options: AppOptions,
   defaultBranch: String,
+  isGeneratingPdf: Boolean,
   onDismiss: () -> Unit,
   onSave: (CreateShipmentDraft) -> Unit,
+  onDownloadSingleInvoicePdf: (Int, InvoiceEntry, JSONObject) -> Unit,
+  onDownloadAllInvoicesZip: (List<InvoiceEntry>, JSONObject) -> Unit,
 ) {
   val isEditing = existing != null
   val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
   var awb by remember { mutableStateOf(existing?.awb ?: "") }
   var trackingNumber by remember { mutableStateOf(existing?.trackingNumber ?: "") }
+  var customerReference by remember { mutableStateOf(existing?.customerReference ?: "") }
   var bookingDate by remember { mutableStateOf(existing?.bookingDate ?: today) }
   var bookingType by remember { mutableStateOf(existing?.bookingType ?: (options.bookingTypes.firstOrNull() ?: "Cash")) }
   var shipmentType by remember { mutableStateOf(existing?.shipmentType ?: (options.shipmentTypes.firstOrNull() ?: "Domestic")) }
@@ -1376,52 +1503,256 @@ private fun ShipmentFormDialog(
   var receiverPhone by remember { mutableStateOf(existing?.receiverPhone ?: "") }
   var receiverAddress by remember { mutableStateOf(existing?.receiverAddress ?: "") }
 
-  var pieces by remember { mutableStateOf(existing?.pieces?.toString() ?: "1") }
-  val initialBoxCount = (existing?.pieces ?: 1).coerceIn(1, 50)
-  var boxRows by remember {
+  var invoiceRows by remember {
     mutableStateOf(
-      List(initialBoxCount) { idx ->
-        val b = existing?.boxDimensions?.getOrNull(idx)
-          ?: if (idx == 0 && existing != null && (existing.length != null || existing.width != null || existing.height != null)) {
-            BoxDimension(existing.length, existing.width, existing.height)
-          } else {
-            null
-          }
-        Triple(
-          b?.length?.toString() ?: "",
-          b?.width?.toString() ?: "",
-          b?.height?.toString() ?: "",
+      if (existing != null && existing.invoices.isNotEmpty()) {
+        existing.invoices.map { inv ->
+          UiInvoiceDraft(
+            number = inv.invoiceNumber,
+            amount = cleanNumStr(inv.invoiceAmount),
+            ewayBills = inv.ewayBills.ifEmpty { listOf("") },
+          )
+        }
+      } else if (existing != null && (existing.invoiceNo.isNotBlank() || existing.invoiceVal != null || existing.ewayBillNo.isNotBlank())) {
+        val ewbs = existing.ewayBillNo.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        listOf(
+          UiInvoiceDraft(
+            number = existing.invoiceNo,
+            amount = existing.invoiceVal?.let { cleanNumStr(it) } ?: "0",
+            ewayBills = ewbs.ifEmpty { listOf("") },
+          )
         )
+      } else {
+        listOf(UiInvoiceDraft())
       }
     )
   }
-  var weight by remember { mutableStateOf(existing?.actualWeight?.toString() ?: "1.0") }
-  var rate by remember { mutableStateOf(existing?.rate?.toString() ?: "") }
+
+  var parcelRows by remember {
+    mutableStateOf(
+      if (existing != null && existing.parcels.isNotEmpty()) {
+        existing.parcels.map { p ->
+          UiParcelDraft(
+            length = cleanNumStr(p.length),
+            width = cleanNumStr(p.width),
+            height = cleanNumStr(p.height),
+            weightPerBox = cleanNumStr(p.weightPerBox),
+            boxes = p.boxCount.toString(),
+          )
+        }
+      } else if (existing != null) {
+        val b = existing.boxDimensions.firstOrNull()
+        val pcs = existing.pieces.coerceAtLeast(1)
+        val perBox = existing.actualWeight / pcs.toDouble()
+        listOf(
+          UiParcelDraft(
+            length = (existing.length ?: b?.length)?.let { cleanNumStr(it) } ?: "",
+            width = (existing.width ?: b?.width)?.let { cleanNumStr(it) } ?: "",
+            height = (existing.height ?: b?.height)?.let { cleanNumStr(it) } ?: "",
+            weightPerBox = cleanNumStr(perBox),
+            boxes = pcs.toString(),
+          )
+        )
+      } else {
+        listOf(UiParcelDraft())
+      }
+    )
+  }
+
+  var rate by remember { mutableStateOf(existing?.rate?.let { cleanNumStr(it) } ?: "") }
   var isCod by remember { mutableStateOf(existing?.isCod ?: false) }
-  var codAmount by remember { mutableStateOf(if (existing != null && existing.codAmount > 0) existing.codAmount.toString() else "") }
+  var codAmount by remember { mutableStateOf(if (existing != null && existing.codAmount > 0) cleanNumStr(existing.codAmount) else "") }
   var internalNote by remember { mutableStateOf(existing?.internalNote ?: "") }
 
   var productName by remember { mutableStateOf(existing?.productName ?: "") }
-  var invoiceNo by remember { mutableStateOf(existing?.invoiceNo ?: "") }
-  var ewayBillNo by remember { mutableStateOf(existing?.ewayBillNo ?: "") }
-  var invoiceVal by remember { mutableStateOf(existing?.invoiceVal?.toString() ?: "") }
-  var otherCharges by remember { mutableStateOf(if (existing != null && existing.otherCharges > 0) existing.otherCharges.toString() else "0") }
+  var otherCharges by remember { mutableStateOf(if (existing != null && existing.otherCharges > 0) cleanNumStr(existing.otherCharges) else "0") }
   var riskCoverType by remember { mutableStateOf(existing?.riskCoverType ?: "Company") }
   var isFuelCharge by remember { mutableStateOf(existing?.isFuelChargeApplied ?: false) }
   var validationErr by remember { mutableStateOf<String?>(null) }
+  var showClearConfirm by remember { mutableStateOf(false) }
+
+  // Live Calculated Totals
+  val totalBoxes = parcelRows.sumOf { (it.boxes.trim().toIntOrNull() ?: 0).coerceAtLeast(0) }
+  val totalWeightKg = parcelRows.sumOf { p ->
+    val w = p.weightPerBox.trim().toDoubleOrNull() ?: 0.0
+    val b = p.boxes.trim().toIntOrNull() ?: 0
+    if (w > 0 && b >= 1) w * b else 0.0
+  }
+  val totalInvoiceInr = invoiceRows.sumOf { inv ->
+    val a = inv.amount.trim().toDoubleOrNull() ?: 0.0
+    if (a >= 0) a else 0.0
+  }
+
+  val greenAddColor = Color(0xFF15803D)
+  val redRemColor = Color(0xFFDC2626)
+
+  fun buildShipmentCtxJson(): JSONObject = JSONObject()
+    .put("awb", awb.trim())
+    .put("tracking_number", trackingNumber.trim())
+    .put("customer_reference", customerReference.trim())
+    .put("booking_date", bookingDate.ifBlank { today })
+    .put("booking_type", bookingType)
+    .put("courier_company", courier)
+    .put("shipment_mode", mode)
+    .put("service_type", serviceType)
+    .put("content_type", contentType)
+    .put("product_name", productName.trim())
+    .put("branch", branch.ifBlank { defaultBranch })
+    .put("consignor_name", consignorName.trim())
+    .put("consignor_phone", consignorPhone.trim())
+    .put("consignor_city", consignorCity.trim())
+    .put("consignor_pincode", consignorPincode.trim())
+    .put("consignor_address", consignorAddress.trim())
+    .put("receiver_name", receiverName.trim())
+    .put("receiver_phone", receiverPhone.trim())
+    .put("receiver_city", receiverCity.trim())
+    .put("receiver_pincode", receiverPincode.trim())
+    .put("receiver_address", receiverAddress.trim())
+    .put("total_boxes", totalBoxes)
+    .put("total_weight", totalWeightKg)
+
+  fun submitWithAction(action: String) {
+    // Validate Invoices
+    val seenInvNos = mutableSetOf<String>()
+    val parsedInvoices = mutableListOf<InvoiceEntry>()
+    for ((idx, inv) in invoiceRows.withIndex()) {
+      val no = inv.number.trim()
+      val amt = inv.amount.trim().toDoubleOrNull()
+      if (no.isBlank()) {
+        validationErr = "Invoice #${idx + 1} number cannot be empty."
+        return
+      }
+      if (!seenInvNos.add(no.lowercase(Locale.US))) {
+        validationErr = "Duplicate invoice number '$no'."
+        return
+      }
+      if (amt == null || amt < 0.0) {
+        validationErr = "Invoice #${idx + 1} amount cannot be negative."
+        return
+      }
+      parsedInvoices.add(
+        InvoiceEntry(
+          position = idx + 1,
+          invoiceNumber = no,
+          invoiceAmount = amt,
+          ewayBills = inv.ewayBills.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() },
+        )
+      )
+    }
+
+    // Validate Parcels
+    val parsedParcels = mutableListOf<ParcelEntry>()
+    for ((idx, p) in parcelRows.withIndex()) {
+      val l = p.length.trim().toDoubleOrNull()
+      val w = p.width.trim().toDoubleOrNull()
+      val h = p.height.trim().toDoubleOrNull()
+      val wt = p.weightPerBox.trim().toDoubleOrNull()
+      val boxes = p.boxes.trim().toIntOrNull()
+      if (l == null || l <= 0 || w == null || w <= 0 || h == null || h <= 0) {
+        validationErr = "Parcel #${idx + 1} Length, Width & Height must be positive (> 0)."
+        return
+      }
+      if (wt == null || wt <= 0) {
+        validationErr = "Parcel #${idx + 1} weight per box must be greater than 0."
+        return
+      }
+      if (boxes == null || boxes < 1) {
+        validationErr = "Parcel #${idx + 1} box count must be a positive whole number."
+        return
+      }
+      parsedParcels.add(
+        ParcelEntry(
+          position = idx + 1,
+          length = l,
+          width = w,
+          height = h,
+          weightPerBox = wt,
+          boxCount = boxes,
+          totalWeight = wt * boxes,
+        )
+      )
+    }
+
+    val rateNum = rate.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+    val otherNum = otherCharges.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 0.0
+    val codNum = codAmount.toDoubleOrNull() ?: 0.0
+    when {
+      isEditing && awb.isBlank() -> validationErr = "AWB number is required when editing."
+      consignorName.isBlank() -> validationErr = "Sender name is required."
+      consignorCity.isBlank() && consignorPincode.isBlank() -> validationErr = "Sender city or pincode is required."
+      receiverName.isBlank() -> validationErr = "Recipient name is required."
+      receiverCity.isBlank() && receiverPincode.isBlank() -> validationErr = "Recipient city or pincode is required."
+      bookingType != "Credit with quotation" && rateNum == null -> validationErr = "Charge is required for $bookingType."
+      isCod && codNum <= 0 -> validationErr = "Enter valid COD amount."
+      else -> {
+        validationErr = null
+        val effectiveStatus = if (action == "save_and_book") "Booked" else status
+        val firstParcel = parsedParcels.first()
+        onSave(
+          CreateShipmentDraft(
+            awb = awb,
+            trackingNumber = trackingNumber,
+            customerReference = customerReference,
+            bookingAction = action,
+            bookingDate = bookingDate.ifBlank { today },
+            bookingType = bookingType,
+            shipmentType = shipmentType,
+            courierCompany = courier,
+            shipmentMode = mode,
+            contentType = contentType,
+            serviceType = serviceType,
+            vehicleNumber = vehicleNumber,
+            vehicleType = vehicleType,
+            status = effectiveStatus,
+            deliveryDate = existing?.deliveryDate ?: "",
+            branch = branch.ifBlank { defaultBranch },
+            consignorName = consignorName,
+            consignorPhone = consignorPhone,
+            consignorCity = consignorCity,
+            consignorState = existing?.consignorState ?: "",
+            consignorPincode = consignorPincode,
+            consignorAddress = consignorAddress,
+            receiverName = receiverName,
+            receiverPhone = receiverPhone,
+            receiverCity = receiverCity,
+            receiverState = existing?.receiverState ?: "",
+            receiverPincode = receiverPincode,
+            receiverAddress = receiverAddress,
+            productName = productName,
+            pieces = parsedParcels.sumOf { it.boxCount },
+            actualWeight = parsedParcels.sumOf { it.totalWeight },
+            boxDimensions = parsedParcels.map { BoxDimension(it.length, it.width, it.height) },
+            parcels = parsedParcels,
+            invoices = parsedInvoices,
+            riskCoverType = riskCoverType,
+            invoiceVal = parsedInvoices.sumOf { it.invoiceAmount },
+            otherCharges = otherNum,
+            isFuelChargeApplied = isFuelCharge,
+            invoiceNo = parsedInvoices.joinToString(", ") { it.invoiceNumber },
+            ewayBillNo = parsedInvoices.flatMap { it.ewayBills }.joinToString(", "),
+            rate = rateNum,
+            isCod = isCod,
+            codAmount = codNum,
+            internalNote = internalNote,
+          )
+        )
+      }
+    }
+  }
 
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     Surface(
-      modifier = Modifier.fillMaxSize().padding(12.dp),
+      modifier = Modifier.fillMaxSize().padding(10.dp),
       shape = RoundedCornerShape(20.dp),
       color = FalconBg,
     ) {
       Column(modifier = Modifier.fillMaxSize()) {
+        // Title Bar
         Row(
-          modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp),
+          modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1433,10 +1764,36 @@ private fun ShipmentFormDialog(
           )
           IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
         }
-        HorizontalDivider(color = FalconBorder)
+
+        // Sticky Blue-to-Green Gradient Live Summary Header
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(
+              Brush.horizontalGradient(
+                listOf(Color(0xFF1D4ED8), Color(0xFF0D9488), Color(0xFF15803D))
+              )
+            )
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              "BOXES: $totalBoxes  |  INV. (INR): ${formatRupees(totalInvoiceInr)}  |  WT. (KG): ${cleanNumStr(totalWeightKg)}",
+              color = Color.White,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 13.sp,
+            )
+            Text(
+              "${invoiceRows.size} invoice${if (invoiceRows.size > 1) "s" else ""} · ${parcelRows.size} parcel entr${if (parcelRows.size > 1) "ies" else "y"}",
+              color = Color.White.copy(alpha = 0.88f),
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+        }
 
         Column(
-          modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+          modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1514,14 +1871,334 @@ private fun ShipmentFormDialog(
               )
             }
           }
-          OutlinedTextField(
-            value = trackingNumber,
-            onValueChange = { trackingNumber = it.uppercase() },
-            label = { Text("Courier Tracking Number (optional)") },
-            placeholder = { Text("Defaults to LR / AWB number if blank") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = trackingNumber,
+              onValueChange = { trackingNumber = it.uppercase() },
+              label = { Text("Tracking No") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = customerReference,
+              onValueChange = { customerReference = it },
+              label = { Text("Customer Ref") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+
+          // ---------- Multiple Invoices White Card ----------
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text("Multiple Invoices", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = FalconPurple)
+                Button(
+                  onClick = { invoiceRows = invoiceRows + UiInvoiceDraft() },
+                  colors = ButtonDefaults.buttonColors(containerColor = greenAddColor, contentColor = Color.White),
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                  Text("+ Add Invoice", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+
+              // Calculated Invoice Summary Strip
+              Surface(color = FalconSurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FalconBorder)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    invoiceRows.forEachIndexed { idx, inv ->
+                      val amtVal = (inv.amount.trim().toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                      Text(
+                        "Invoice #${idx + 1} = ${formatRupees(amtVal)}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = FalconInk,
+                      )
+                    }
+                  }
+                  Text(
+                    "Total Invoice Amount = ${formatRupees(totalInvoiceInr)}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = greenAddColor,
+                  )
+                }
+              }
+
+              invoiceRows.forEachIndexed { idx, inv ->
+                Surface(color = FalconBg, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, FalconBorder)) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text("Invoice #${idx + 1}", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = FalconPurple)
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                          enabled = !isGeneratingPdf,
+                          onClick = {
+                            val no = inv.number.trim()
+                            val amt = inv.amount.trim().toDoubleOrNull()
+                            when {
+                              no.isBlank() -> validationErr = "Enter Invoice #${idx + 1} number before downloading PDF."
+                              amt == null || amt < 0 -> validationErr = "Enter valid Invoice #${idx + 1} amount (>= 0)."
+                              else -> {
+                                validationErr = null
+                                onDownloadSingleInvoicePdf(
+                                  idx + 1,
+                                  InvoiceEntry(
+                                    position = idx + 1,
+                                    invoiceNumber = no,
+                                    invoiceAmount = amt,
+                                    ewayBills = inv.ewayBills.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() },
+                                  ),
+                                  buildShipmentCtxJson(),
+                                )
+                              }
+                            }
+                          },
+                          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                          Text("Download PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FalconPurple)
+                        }
+                        Button(
+                          onClick = {
+                            if (invoiceRows.size > 1) {
+                              invoiceRows = invoiceRows.toMutableList().also { it.removeAt(idx) }
+                            }
+                          },
+                          enabled = invoiceRows.size > 1,
+                          colors = ButtonDefaults.buttonColors(containerColor = redRemColor, contentColor = Color.White),
+                          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                          Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        }
+                      }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      OutlinedTextField(
+                        value = inv.number,
+                        onValueChange = { v -> invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(number = v) } },
+                        label = { Text("Invoice No *") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                      )
+                      OutlinedTextField(
+                        value = inv.amount,
+                        onValueChange = { v -> invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(amount = v) } },
+                        label = { Text("Amount (₹) *") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text("E-Way Bills", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FalconMuted)
+                      Button(
+                        onClick = {
+                          invoiceRows = invoiceRows.toMutableList().also {
+                            it[idx] = inv.copy(ewayBills = inv.ewayBills + "")
+                          }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = greenAddColor, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                      ) {
+                        Text("+ E-Way Bill", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                      }
+                    }
+
+                    inv.ewayBills.forEachIndexed { eIdx, ewbVal ->
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                          value = ewbVal,
+                          onValueChange = { v ->
+                            val nextEwbs = inv.ewayBills.toMutableList().also { it[eIdx] = v }
+                            invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(ewayBills = nextEwbs) }
+                          },
+                          label = { Text("E-Way Bill #${eIdx + 1}") },
+                          singleLine = true,
+                          modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                          onClick = {
+                            val nextEwbs = if (inv.ewayBills.size > 1) {
+                              inv.ewayBills.toMutableList().also { it.removeAt(eIdx) }
+                            } else {
+                              listOf("")
+                            }
+                            invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(ewayBills = nextEwbs) }
+                          },
+                          enabled = inv.ewayBills.size > 1 || ewbVal.isNotBlank(),
+                          colors = ButtonDefaults.buttonColors(containerColor = redRemColor, contentColor = Color.White),
+                          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                          Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              OutlinedButton(
+                enabled = !isGeneratingPdf,
+                onClick = {
+                  val seen = mutableSetOf<String>()
+                  val entries = mutableListOf<InvoiceEntry>()
+                  for ((i, inv) in invoiceRows.withIndex()) {
+                    val no = inv.number.trim()
+                    val amt = inv.amount.trim().toDoubleOrNull()
+                    if (no.isBlank() || !seen.add(no.lowercase(Locale.US)) || amt == null || amt < 0) {
+                      validationErr = "Fix empty/duplicate invoice number or negative amount before downloading ZIP."
+                      return@OutlinedButton
+                    }
+                    entries.add(
+                      InvoiceEntry(
+                        position = i + 1,
+                        invoiceNumber = no,
+                        invoiceAmount = amt,
+                        ewayBills = inv.ewayBills.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() },
+                      )
+                    )
+                  }
+                  validationErr = null
+                  onDownloadAllInvoicesZip(entries, buildShipmentCtxJson())
+                },
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text("Download All Invoices (ZIP)", fontWeight = FontWeight.Bold, color = FalconPurple)
+              }
+            }
+          }
+
+          // ---------- Multiple Parcel Dimensions White Card ----------
+          Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("Parcel Dimensions", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = FalconPurple)
+                  Text("Weight is per ONE box. Total = Weight × Boxes.", fontSize = 11.sp, color = FalconMuted)
+                }
+                Button(
+                  onClick = { parcelRows = parcelRows + UiParcelDraft() },
+                  colors = ButtonDefaults.buttonColors(containerColor = greenAddColor, contentColor = Color.White),
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                  Text("+ Add Parcel", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+
+              parcelRows.forEachIndexed { idx, p ->
+                val rowW = p.weightPerBox.trim().toDoubleOrNull() ?: 0.0
+                val rowB = p.boxes.trim().toIntOrNull() ?: 0
+                val rowTotal = if (rowW > 0 && rowB >= 1) rowW * rowB else 0.0
+                Surface(color = FalconBg, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, FalconBorder)) {
+                  Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text("Parcel Dimensions #${idx + 1}", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = FalconPurple)
+                      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = FalconGreenBg, shape = RoundedCornerShape(8.dp)) {
+                          Text(
+                            "${cleanNumStr(rowTotal)} KG",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = greenAddColor,
+                          )
+                        }
+                        Button(
+                          onClick = {
+                            if (parcelRows.size > 1) {
+                              parcelRows = parcelRows.toMutableList().also { it.removeAt(idx) }
+                            }
+                          },
+                          enabled = parcelRows.size > 1,
+                          colors = ButtonDefaults.buttonColors(containerColor = redRemColor, contentColor = Color.White),
+                          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        ) {
+                          Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        }
+                      }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                      OutlinedTextField(
+                        value = p.length,
+                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(length = v) } },
+                        label = { Text("L (cm)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                      )
+                      OutlinedTextField(
+                        value = p.width,
+                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(width = v) } },
+                        label = { Text("W (cm)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                      )
+                      OutlinedTextField(
+                        value = p.height,
+                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(height = v) } },
+                        label = { Text("H (cm)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      OutlinedTextField(
+                        value = p.weightPerBox,
+                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(weightPerBox = v) } },
+                        label = { Text("Weight / Box (KG)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                      )
+                      OutlinedTextField(
+                        value = p.boxes,
+                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(boxes = v) } },
+                        label = { Text("Boxes") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+                  }
+                }
+              }
+
+              Surface(color = FalconSurface, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FalconBorder)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text("Total Boxes: $totalBoxes", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FalconPurple)
+                  Text("Total Weight: ${cleanNumStr(totalWeightKg)} KG", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = greenAddColor)
+                }
+              }
+            }
+          }
 
           HorizontalDivider(color = FalconBorder)
           Text("Sender (Consignor)", fontWeight = FontWeight.Bold, color = FalconPurple)
@@ -1544,98 +2221,12 @@ private fun ShipmentFormDialog(
           OutlinedTextField(value = receiverAddress, onValueChange = { receiverAddress = it }, label = { Text("Recipient Address") }, modifier = Modifier.fillMaxWidth())
 
           HorizontalDivider(color = FalconBorder)
-          Text("Goods, Weight & Charges", fontWeight = FontWeight.Bold, color = FalconPurple)
+          Text("Charges, Product & COD", fontWeight = FontWeight.Bold, color = FalconPurple)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-              value = pieces,
-              onValueChange = { raw ->
-                pieces = raw
-                val n = raw.toIntOrNull()
-                if (n != null && n >= 1) {
-                  val target = n.coerceIn(1, 50)
-                  boxRows = if (boxRows.size < target) {
-                    boxRows + List(target - boxRows.size) { Triple("", "", "") }
-                  } else {
-                    boxRows.take(target)
-                  }
-                }
-              },
-              label = { Text("Pieces *") },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-              modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(value = weight, onValueChange = { weight = it }, label = { Text("Weight (kg) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Charge (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-          }
-
-          Surface(color = FalconSurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, FalconBorder)) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Box Sizes (cm) — Size per box", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FalconPurple)
-                OutlinedButton(
-                  onClick = {
-                    if (boxRows.size < 50) {
-                      boxRows = boxRows + Triple("", "", "")
-                      pieces = boxRows.size.toString()
-                    }
-                  },
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                  Text("+ Add Box", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-              }
-              boxRows.forEachIndexed { idx, dims ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                  Text("B${idx + 1}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FalconPurple, modifier = Modifier.width(24.dp))
-                  OutlinedTextField(
-                    value = dims.first,
-                    onValueChange = { v -> boxRows = boxRows.toMutableList().also { it[idx] = dims.copy(first = v) } },
-                    label = { Text("L") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                  )
-                  OutlinedTextField(
-                    value = dims.second,
-                    onValueChange = { v -> boxRows = boxRows.toMutableList().also { it[idx] = dims.copy(second = v) } },
-                    label = { Text("W") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                  )
-                  OutlinedTextField(
-                    value = dims.third,
-                    onValueChange = { v -> boxRows = boxRows.toMutableList().also { it[idx] = dims.copy(third = v) } },
-                    label = { Text("H") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                  )
-                  if (boxRows.size > 1) {
-                    IconButton(
-                      onClick = {
-                        boxRows = boxRows.toMutableList().also { it.removeAt(idx) }
-                        pieces = boxRows.size.toString()
-                      },
-                      modifier = Modifier.size(32.dp),
-                    ) {
-                      Icon(Icons.Default.Close, contentDescription = "Remove box", modifier = Modifier.size(16.dp))
-                    }
-                  }
-                }
-              }
-            }
-          }
-          OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Product / Material Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = invoiceNo, onValueChange = { invoiceNo = it }, label = { Text("Invoice No") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = ewayBillNo, onValueChange = { ewayBillNo = it }, label = { Text("E-Way Bill No") }, singleLine = true, modifier = Modifier.weight(1f))
-          }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = invoiceVal, onValueChange = { invoiceVal = it }, label = { Text("Invoice Value (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Shipment Charge (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
             OutlinedTextField(value = otherCharges, onValueChange = { otherCharges = it }, label = { Text("Other / Hamali (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
           }
+          OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Product / Material Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
           SimpleDropdownField("Risk Cover", riskCoverType, options.riskCoverTypes) { riskCoverType = it }
 
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -1659,90 +2250,89 @@ private fun ShipmentFormDialog(
           OutlinedTextField(value = internalNote, onValueChange = { internalNote = it }, label = { Text("Internal Note") }, modifier = Modifier.fillMaxWidth())
 
           validationErr?.let { Text(it, color = FalconRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+        }
 
-          Button(
-            onClick = {
-              val wt = weight.toDoubleOrNull()
-              val pcs = pieces.toIntOrNull()
-              val rateNum = rate.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
-              val invValNum = invoiceVal.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
-              val otherNum = otherCharges.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 0.0
-              val codNum = codAmount.toDoubleOrNull() ?: 0.0
-              when {
-                isEditing && awb.isBlank() -> validationErr = "AWB number is required when editing."
-                consignorName.isBlank() -> validationErr = "Sender name is required."
-                consignorCity.isBlank() && consignorPincode.isBlank() -> validationErr = "Sender city or pincode is required."
-                receiverName.isBlank() -> validationErr = "Recipient name is required."
-                receiverCity.isBlank() && receiverPincode.isBlank() -> validationErr = "Recipient city or pincode is required."
-                pcs == null || pcs < 1 -> validationErr = "Enter valid pieces count."
-                wt == null || wt <= 0 -> validationErr = "Enter valid weight in kg."
-                bookingType != "Credit with quotation" && rateNum == null -> validationErr = "Charge is required for $bookingType."
-                isCod && codNum <= 0 -> validationErr = "Enter valid COD amount."
-                else -> {
-                  validationErr = null
-                  onSave(
-                    CreateShipmentDraft(
-                      awb = awb,
-                      trackingNumber = trackingNumber,
-                      bookingDate = bookingDate.ifBlank { today },
-                      bookingType = bookingType,
-                      shipmentType = shipmentType,
-                      courierCompany = courier,
-                      shipmentMode = mode,
-                      contentType = contentType,
-                      serviceType = serviceType,
-                      vehicleNumber = vehicleNumber,
-                      vehicleType = vehicleType,
-                      status = status,
-                      deliveryDate = existing?.deliveryDate ?: "",
-                      branch = branch.ifBlank { defaultBranch },
-                      consignorName = consignorName,
-                      consignorPhone = consignorPhone,
-                      consignorCity = consignorCity,
-                      consignorState = existing?.consignorState ?: "",
-                      consignorPincode = consignorPincode,
-                      consignorAddress = consignorAddress,
-                      receiverName = receiverName,
-                      receiverPhone = receiverPhone,
-                      receiverCity = receiverCity,
-                      receiverState = existing?.receiverState ?: "",
-                      receiverPincode = receiverPincode,
-                      receiverAddress = receiverAddress,
-                      productName = productName,
-                      pieces = pcs,
-                      actualWeight = wt,
-                      boxDimensions = boxRows.mapNotNull { (l, w, h) ->
-                        val ld = l.trim().toDoubleOrNull()
-                        val wd = w.trim().toDoubleOrNull()
-                        val hd = h.trim().toDoubleOrNull()
-                        if (ld != null || wd != null || hd != null) BoxDimension(ld, wd, hd) else null
-                      },
-                      riskCoverType = riskCoverType,
-                      invoiceVal = invValNum,
-                      otherCharges = otherNum,
-                      isFuelChargeApplied = isFuelCharge,
-                      invoiceNo = invoiceNo,
-                      ewayBillNo = ewayBillNo,
-                      rate = rateNum,
-                      isCod = isCod,
-                      codAmount = codNum,
-                      internalNote = internalNote,
-                    )
-                  )
-                }
-              }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(12.dp),
+        // Bottom Sticky Action Bar: Clear | Save | Save and Book
+        HorizontalDivider(color = FalconBorder)
+        Row(
+          modifier = Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 12.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = { showClearConfirm = true },
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = redRemColor),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           ) {
-            Icon(Icons.Default.Check, contentDescription = null)
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(if (isEditing) "Update & Sync Shipment" else "Save & Sync Shipment", fontWeight = FontWeight.Bold)
+            Text("Clear", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          }
+          OutlinedButton(
+            onClick = { submitWithAction("save") },
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+          ) {
+            Text("Save", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FalconPurple)
+          }
+          Button(
+            onClick = { submitWithAction("save_and_book") },
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+            modifier = Modifier.weight(1.3f),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+          ) {
+            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Save & Book", fontWeight = FontWeight.Bold, fontSize = 13.sp)
           }
         }
       }
     }
+  }
+
+  if (showClearConfirm) {
+    AlertDialog(
+      onDismissRequest = { showClearConfirm = false },
+      title = { Text("Clear Shipment Form?") },
+      text = { Text("Reset all fields, invoices, E-Way bills, parcel dimensions, and calculated totals back to zero?") },
+      confirmButton = {
+        Button(
+          onClick = {
+            showClearConfirm = false
+            awb = ""
+            trackingNumber = ""
+            customerReference = ""
+            bookingDate = today
+            vehicleNumber = ""
+            vehicleType = ""
+            consignorName = ""
+            consignorPhone = ""
+            consignorPincode = ""
+            consignorAddress = ""
+            receiverName = ""
+            receiverCity = ""
+            receiverPincode = ""
+            receiverPhone = ""
+            receiverAddress = ""
+            productName = ""
+            rate = ""
+            otherCharges = "0"
+            isCod = false
+            codAmount = ""
+            isFuelCharge = false
+            internalNote = ""
+            validationErr = null
+            invoiceRows = listOf(UiInvoiceDraft())
+            parcelRows = listOf(UiParcelDraft())
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = redRemColor, contentColor = Color.White),
+        ) {
+          Text("Clear All")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
+      },
+    )
   }
 }
 

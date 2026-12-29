@@ -611,13 +611,65 @@ object FalconPdfExporter {
     )
   }
 
+  fun saveExternalPdf(
+    context: Context,
+    awb: String,
+    fileName: String,
+    pdfBytes: ByteArray,
+  ): GeneratedPdfArtifact {
+    val pdfDir = File(context.cacheDir, "pdfs").apply { mkdirs() }
+    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val cacheFile = File(pdfDir, safeName)
+    cacheFile.writeBytes(pdfBytes)
+    val savedToDownloads = saveBytesToDownloads(context, pdfBytes, safeName, "application/pdf")
+    val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+    return GeneratedPdfArtifact(
+      kind = DocumentKind.INVOICE,
+      awb = awb,
+      fileName = safeName,
+      cacheFile = cacheFile,
+      contentUri = contentUri,
+      savedToDownloads = savedToDownloads,
+    )
+  }
+
+  fun saveAndShareZip(
+    context: Context,
+    fileName: String,
+    zipBytes: ByteArray,
+  ): Boolean {
+    val pdfDir = File(context.cacheDir, "pdfs").apply { mkdirs() }
+    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val cacheFile = File(pdfDir, safeName)
+    cacheFile.writeBytes(zipBytes)
+    val savedToDownloads = saveBytesToDownloads(context, zipBytes, safeName, "application/zip")
+    val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+      type = "application/zip"
+      putExtra(Intent.EXTRA_STREAM, contentUri)
+      putExtra(Intent.EXTRA_SUBJECT, safeName)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching {
+      val chooser = Intent.createChooser(intent, "Save or Share $safeName").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(chooser)
+    }
+    return savedToDownloads
+  }
+
   private fun saveCopyToDownloads(context: Context, sourceFile: File, displayName: String): Boolean {
+    return saveBytesToDownloads(context, sourceFile.readBytes(), displayName, "application/pdf")
+  }
+
+  private fun saveBytesToDownloads(context: Context, bytes: ByteArray, displayName: String, mimeType: String): Boolean {
     return runCatching {
-      val bytes = sourceFile.readBytes()
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val values = ContentValues().apply {
           put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-          put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+          put(MediaStore.Downloads.MIME_TYPE, mimeType)
           put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val resolver = context.contentResolver

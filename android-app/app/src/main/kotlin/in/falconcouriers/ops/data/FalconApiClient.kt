@@ -361,6 +361,8 @@ class FalconApiClient(context: Context) {
   private fun draftToJson(draft: CreateShipmentDraft): JSONObject = JSONObject().apply {
     put("awb", draft.awb.trim())
     put("tracking_number", draft.trackingNumber.trim())
+    put("customer_reference", draft.customerReference.trim())
+    put("booking_action", draft.bookingAction)
     put("booking_date", draft.bookingDate)
     put("booking_type", draft.bookingType)
     put("shipment_type", draft.shipmentType)
@@ -416,6 +418,117 @@ class FalconApiClient(context: Context) {
     put("is_cod", draft.isCod)
     put("cod_amount", if (draft.isCod) draft.codAmount else 0.0)
     put("internal_note", draft.internalNote.trim())
+    if (draft.invoices.isNotEmpty()) {
+      val invArr = JSONArray()
+      draft.invoices.forEach { inv ->
+        val ewbArr = JSONArray()
+        inv.ewayBills.filter { it.isNotBlank() }.forEach { ewbArr.put(it.trim()) }
+        invArr.put(
+          JSONObject()
+            .put("invoice_number", inv.invoiceNumber.trim())
+            .put("invoice_amount", inv.invoiceAmount)
+            .put("eway_bills", ewbArr)
+        )
+      }
+      put("invoices", invArr)
+    }
+    if (draft.parcels.isNotEmpty()) {
+      val parcelArr = JSONArray()
+      draft.parcels.forEach { p ->
+        parcelArr.put(
+          JSONObject()
+            .put("length", p.length)
+            .put("width", p.width)
+            .put("height", p.height)
+            .put("weight_per_box", p.weightPerBox)
+            .put("box_count", p.boxCount)
+        )
+      }
+      put("parcels", parcelArr)
+    }
+  }
+
+  private suspend fun requestBinary(
+    path: String,
+    method: String = "GET",
+    body: JSONObject? = null,
+  ): Pair<ByteArray, String?> = withContext(Dispatchers.IO) {
+    val url = URL("${getServerUrl()}$path")
+    val conn = (url.openConnection() as HttpURLConnection).apply {
+      requestMethod = method
+      connectTimeout = 15_000
+      readTimeout = 30_000
+      instanceFollowRedirects = false
+      if (cookies.isNotEmpty()) {
+        setRequestProperty("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+      }
+      if (method in listOf("POST", "PUT", "PATCH", "DELETE")) {
+        if (csrfToken.isNotBlank()) setRequestProperty("X-CSRF-Token", csrfToken)
+        if (body != null) {
+          doOutput = true
+          setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+      }
+    }
+    try {
+      if (body != null && conn.doOutput) {
+        conn.outputStream.use { os -> os.write(body.toString().toByteArray(Charsets.UTF_8)) }
+      }
+      val status = conn.responseCode
+      captureCookies(conn)
+      val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+      val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+      if (status !in 200..299) {
+        val raw = bytes.toString(Charsets.UTF_8)
+        val msg = runCatching { JSONObject(raw).optString("error") }.getOrNull().orEmpty()
+          .ifBlank { "Server returned HTTP $status" }
+        throw ApiException(msg, status)
+      }
+      val disp = conn.getHeaderField("Content-Disposition")
+      val fname = disp?.let { Regex("""filename="?([^";]+)"?""", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1) }
+      bytes to fname
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  suspend fun downloadInvoicePdf(
+    invoiceIndex: Int,
+    invoice: InvoiceEntry,
+    shipmentCtx: JSONObject,
+  ): Pair<ByteArray, String> {
+    val invObj = JSONObject()
+      .put("invoice_number", invoice.invoiceNumber.trim())
+      .put("invoice_amount", invoice.invoiceAmount)
+      .put("eway_bills", JSONArray(invoice.ewayBills.filter { it.isNotBlank() }))
+    val payload = JSONObject()
+      .put("invoice_index", invoiceIndex)
+      .put("invoice", invObj)
+      .put("shipment", shipmentCtx)
+    val (bytes, name) = requestBinary("/api/invoices/pdf", method = "POST", body = payload)
+    val fallback = "Falcon_Invoice_${invoice.invoiceNumber.ifBlank { invoiceIndex.toString() }}.pdf"
+    return bytes to (name ?: fallback)
+  }
+
+  suspend fun downloadAllInvoicesZip(
+    invoices: List<InvoiceEntry>,
+    shipmentCtx: JSONObject,
+  ): Pair<ByteArray, String> {
+    val invArr = JSONArray()
+    invoices.forEach { inv ->
+      invArr.put(
+        JSONObject()
+          .put("invoice_number", inv.invoiceNumber.trim())
+          .put("invoice_amount", inv.invoiceAmount)
+          .put("eway_bills", JSONArray(inv.ewayBills.filter { it.isNotBlank() }))
+      )
+    }
+    val payload = JSONObject()
+      .put("invoices", invArr)
+      .put("shipment", shipmentCtx)
+    val (bytes, name) = requestBinary("/api/invoices/zip", method = "POST", body = payload)
+    val awbClean = shipmentCtx.optString("awb").ifBlank { "Shipment" }
+    return bytes to (name ?: "Falcon_Invoices_$awbClean.zip")
   }
 
   suspend fun createShipment(draft: CreateShipmentDraft): ShipmentDetail {
@@ -494,11 +607,65 @@ class FalconApiClient(context: Context) {
     }
   }
 
+  private fun parseInvoices(arr: JSONArray?): List<InvoiceEntry> {
+    if (arr == null) return emptyList()
+    return buildList {
+      for (i in 0 until arr.length()) {
+        val inv = arr.optJSONObject(i) ?: continue
+        val ewbArr = inv.optJSONArray("eway_bills")
+        val ewbs = buildList {
+          if (ewbArr != null) {
+            for (j in 0 until ewbArr.length()) {
+              val v = ewbArr.optString(j).trim()
+              if (v.isNotBlank()) add(v)
+            }
+          }
+        }
+        add(
+          InvoiceEntry(
+            id = if (inv.isNull("id")) null else inv.optInt("id"),
+            position = inv.optInt("position", i + 1),
+            invoiceNumber = inv.optString("invoice_number"),
+            invoiceAmount = inv.optDouble("invoice_amount", 0.0),
+            ewayBills = ewbs,
+          )
+        )
+      }
+    }
+  }
+
+  private fun parseParcels(arr: JSONArray?): List<ParcelEntry> {
+    if (arr == null) return emptyList()
+    return buildList {
+      for (i in 0 until arr.length()) {
+        val p = arr.optJSONObject(i) ?: continue
+        add(
+          ParcelEntry(
+            id = if (p.isNull("id")) null else p.optInt("id"),
+            position = p.optInt("position", i + 1),
+            length = p.optDouble("length", 0.0),
+            width = p.optDouble("width", 0.0),
+            height = p.optDouble("height", 0.0),
+            weightPerBox = p.optDouble("weight_per_box", 0.0),
+            boxCount = p.optInt("box_count", 1),
+            totalWeight = p.optDouble("total_weight", 0.0),
+          )
+        )
+      }
+    }
+  }
+
   private fun parseShipmentDetail(s: JSONObject): ShipmentDetail {
+    val parsedParcels = parseParcels(s.optJSONArray("parcels"))
+    val parsedInvoices = parseInvoices(s.optJSONArray("invoices"))
+    val pcs = s.optInt("pieces", 1)
+    val wt = s.optDouble("actual_weight", 0.5)
+    val invVal = if (s.isNull("invoice_val")) null else s.optDouble("invoice_val")
     return ShipmentDetail(
       id = s.optInt("id"),
       awb = s.optString("awb"),
       trackingNumber = s.optString("tracking_number"),
+      customerReference = s.optString("customer_reference"),
       bookingDate = s.optString("booking_date"),
       bookingType = s.optString("booking_type"),
       shipmentType = s.optString("shipment_type"),
@@ -530,6 +697,11 @@ class FalconApiClient(context: Context) {
       width = if (s.isNull("width")) null else s.optDouble("width"),
       height = if (s.isNull("height")) null else s.optDouble("height"),
       boxDimensions = parseBoxDimensions(s.optJSONArray("box_dimensions")),
+      parcels = parsedParcels,
+      invoices = parsedInvoices,
+      totalBoxes = s.optInt("total_boxes", pcs),
+      totalWeight = s.optDouble("total_weight", wt),
+      totalInvoiceAmount = s.optDouble("total_invoice_amount", invVal ?: 0.0),
       riskCoverType = s.optString("risk_cover_type", "Company"),
       invoiceVal = if (s.isNull("invoice_val")) null else s.optDouble("invoice_val"),
       otherCharges = s.optDouble("other_charges", 0.0),

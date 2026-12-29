@@ -10,7 +10,9 @@ import `in`.falconcouriers.ops.data.AppOptions
 import `in`.falconcouriers.ops.data.CreateShipmentDraft
 import `in`.falconcouriers.ops.data.DashboardMetrics
 import `in`.falconcouriers.ops.data.FalconApiClient
+import `in`.falconcouriers.ops.data.InvoiceEntry
 import `in`.falconcouriers.ops.data.PublicTrackingResult
+import org.json.JSONObject
 import `in`.falconcouriers.ops.data.ShipmentDetail
 import `in`.falconcouriers.ops.data.ShipmentSummary
 import `in`.falconcouriers.ops.data.UserSession
@@ -354,12 +356,17 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
           api.createShipment(draft)
         }
         _ui.update { state ->
+          val verb = when {
+            draft.bookingAction == "save_and_book" -> "Saved & Booked"
+            editingId != null -> "Updated"
+            else -> "Saved"
+          }
           state.copy(
             showCreateSheet = false,
             editingShipment = null,
             selectedShipment = if (editingId == null || state.selectedShipment?.id == saved.id) saved else state.selectedShipment,
             scannedShipment = if (state.scannedShipment?.id == saved.id) saved else state.scannedShipment,
-            toastMessage = if (editingId != null) "Updated ${saved.awb}" else "Created ${saved.awb}",
+            toastMessage = "$verb ${saved.awb} (${saved.totalBoxes} boxes · ${saved.totalWeight} kg)",
           )
         }
         refreshWorkspaceData(silent = true)
@@ -408,6 +415,59 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
 
   fun closePdfPreview() {
     _ui.update { it.copy(previewPdfArtifact = null) }
+  }
+
+  fun exportSingleInvoicePdf(
+    invoiceIndex: Int,
+    invoice: InvoiceEntry,
+    shipmentCtx: JSONObject,
+  ) {
+    if (_ui.value.isGeneratingPdf) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isGeneratingPdf = true) }
+      try {
+        val (pdfBytes, fileName) = api.downloadInvoicePdf(invoiceIndex, invoice, shipmentCtx)
+        val awb = shipmentCtx.optString("awb").ifBlank { "Draft" }
+        val artifact = withContext(Dispatchers.IO) {
+          FalconPdfExporter.saveExternalPdf(getApplication(), awb, fileName, pdfBytes)
+        }
+        _ui.update {
+          it.copy(
+            isGeneratingPdf = false,
+            previewPdfArtifact = artifact,
+            toastMessage = if (artifact.savedToDownloads) "Saved ${artifact.fileName} to Downloads" else "Generated ${artifact.fileName}",
+          )
+        }
+      } catch (e: Exception) {
+        _ui.update { it.copy(isGeneratingPdf = false) }
+        showToast(e.message ?: "Could not download invoice PDF")
+      }
+    }
+  }
+
+  fun exportAllInvoicesZip(
+    invoices: List<InvoiceEntry>,
+    shipmentCtx: JSONObject,
+  ) {
+    if (_ui.value.isGeneratingPdf) return
+    viewModelScope.launch {
+      _ui.update { it.copy(isGeneratingPdf = true) }
+      try {
+        val (zipBytes, fileName) = api.downloadAllInvoicesZip(invoices, shipmentCtx)
+        val saved = withContext(Dispatchers.IO) {
+          FalconPdfExporter.saveAndShareZip(getApplication(), fileName, zipBytes)
+        }
+        _ui.update {
+          it.copy(
+            isGeneratingPdf = false,
+            toastMessage = if (saved) "Saved $fileName to Downloads" else "Packaged $fileName",
+          )
+        }
+      } catch (e: Exception) {
+        _ui.update { it.copy(isGeneratingPdf = false) }
+        showToast(e.message ?: "Could not package invoices ZIP")
+      }
+    }
   }
 
   fun exportShipmentDocument(shipment: ShipmentDetail, kind: DocumentKind) {

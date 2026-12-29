@@ -46,10 +46,30 @@ data class BoxDimension(
   val height: Double? = null,
 )
 
+data class InvoiceEntry(
+  val id: Int? = null,
+  val position: Int = 1,
+  val invoiceNumber: String = "",
+  val invoiceAmount: Double = 0.0,
+  val ewayBills: List<String> = emptyList(),
+)
+
+data class ParcelEntry(
+  val id: Int? = null,
+  val position: Int = 1,
+  val length: Double = 0.0,
+  val width: Double = 0.0,
+  val height: Double = 0.0,
+  val weightPerBox: Double = 0.0,
+  val boxCount: Int = 1,
+  val totalWeight: Double = 0.0,
+)
+
 data class ShipmentDetail(
   val id: Int,
   val awb: String,
   val trackingNumber: String = "",
+  val customerReference: String = "",
   val bookingDate: String,
   val bookingType: String,
   val shipmentType: String,
@@ -81,8 +101,13 @@ data class ShipmentDetail(
   val width: Double?,
   val height: Double?,
   val boxDimensions: List<BoxDimension> = emptyList(),
+  val parcels: List<ParcelEntry> = emptyList(),
+  val invoices: List<InvoiceEntry> = emptyList(),
   val riskCoverType: String,
   val invoiceVal: Double?,
+  val totalBoxes: Int = pieces,
+  val totalWeight: Double = actualWeight,
+  val totalInvoiceAmount: Double = invoiceVal ?: 0.0,
   val otherCharges: Double,
   val isFuelChargeApplied: Boolean,
   val invoiceNo: String,
@@ -148,6 +173,8 @@ data class AppOptions(
 data class CreateShipmentDraft(
   val awb: String,
   val trackingNumber: String = "",
+  val customerReference: String = "",
+  val bookingAction: String = "save",
   val bookingDate: String,
   val bookingType: String,
   val shipmentType: String,
@@ -176,6 +203,8 @@ data class CreateShipmentDraft(
   val pieces: Int,
   val actualWeight: Double,
   val boxDimensions: List<BoxDimension> = emptyList(),
+  val parcels: List<ParcelEntry> = emptyList(),
+  val invoices: List<InvoiceEntry> = emptyList(),
   val riskCoverType: String,
   val invoiceVal: Double?,
   val otherCharges: Double,
