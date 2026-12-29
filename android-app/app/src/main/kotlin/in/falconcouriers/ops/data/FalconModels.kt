@@ -7,7 +7,7 @@ data class UserSession(
   val branch: String,
   val role: String,
 ) {
-  val canWrite: Boolean get() = role == "admin" || role == "operator"
+  val canWrite: Boolean get() = role in setOf("super_admin", "admin", "staff", "operator")
 }
 
 data class WorkspaceSettings(

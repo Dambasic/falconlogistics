@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import csv
 import functools
+import gzip
 import hmac
 import io
+import math
 import os
 import re
 import secrets
@@ -19,6 +21,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from xml.sax.saxutils import escape as xml_escape
+
+try:
+    import brotli as _brotli  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover — Vercel edge provides Brotli automatically
+    _brotli = None
+
+from cache import CacheBackend
 
 from flask import (
     Flask,
@@ -146,6 +155,19 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app.config["HOMEPAGE_MEDIA_DIR"] = str(homepage_media_dir)
     init_db(app.config["DATABASE_PATH"])
     ensure_excel_templates()
+    cache = CacheBackend()
+    app.extensions["cache"] = cache
+
+    def _invalidate_shipment_caches(awb: str | None = None) -> None:
+        if awb:
+            cache.delete(f"falcon:v1:track:{clean_str(awb).upper()}")
+        else:
+            cache.delete_prefix("falcon:v1:track:")
+        cache.delete_prefix("falcon:v1:dash:")
+        cache.delete("falcon:v1:shipments:couriers")
+
+    def _invalidate_settings_caches() -> None:
+        cache.delete("falcon:v1:pub:settings", "falcon:v1:pub:homepage")
 
     # On ephemeral Vercel showcase cold starts, seed demo tracking records & demo team once
     if (is_vercel or os.environ.get("AUTO_SEED_DEMO") == "1") and not test_config:
@@ -238,12 +260,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if request.path.startswith("/api/"):
             sec_site = clean_str(request.headers.get("Sec-Fetch-Site")).lower()
             if sec_site == "cross-site":
+                app.logger.warning("Security block cross-site API %s %s from %s", request.method, request.path, _client_ip())
                 return jsonify({"error": "Cross-site API requests are not permitted."}), 403
 
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             expected = session.get("_csrf_token")
             provided = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
             if not expected or not provided or not hmac.compare_digest(str(expected), str(provided)):
+                app.logger.warning("Security block invalid CSRF %s %s from %s", request.method, request.path, _client_ip())
                 return jsonify({"error": "Invalid or missing CSRF token. Refresh the page and try again."}), 403
         return None
 
@@ -310,6 +334,39 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if request.path == "/track" and clean_str(request.args.get("awb")):
                 response.headers["X-Robots-Tag"] = "noindex, follow"
 
+        # Brotli / Gzip response compression for WSGI/local servers (Vercel edge handles br in prod)
+        if (
+            not is_vercel
+            and not response.direct_passthrough
+            and "Content-Encoding" not in response.headers
+            and response.status_code == 200
+        ):
+            ctype = (response.mimetype or "").lower()
+            if ctype in (
+                "text/html",
+                "text/css",
+                "text/plain",
+                "text/csv",
+                "application/json",
+                "application/javascript",
+                "text/javascript",
+                "application/xml",
+                "image/svg+xml",
+            ):
+                accept_enc = request.headers.get("Accept-Encoding", "").lower()
+                raw_data = response.get_data()
+                if len(raw_data) >= 512:
+                    if "br" in accept_enc and _brotli is not None:
+                        response.set_data(_brotli.compress(raw_data, quality=4))
+                        response.headers["Content-Encoding"] = "br"
+                        response.headers["Content-Length"] = str(len(response.get_data()))
+                        response.headers.add("Vary", "Accept-Encoding")
+                    elif "gzip" in accept_enc:
+                        response.set_data(gzip.compress(raw_data, compresslevel=5))
+                        response.headers["Content-Encoding"] = "gzip"
+                        response.headers["Content-Length"] = str(len(response.get_data()))
+                        response.headers.add("Vary", "Accept-Encoding")
+
         return response
 
     @app.errorhandler(RequestEntityTooLarge)
@@ -330,13 +387,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return wrapper
 
     def role_required(*allowed_roles: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        effective_allowed = set(allowed_roles)
+        if "admin" in effective_allowed:
+            effective_allowed.add("super_admin")
+        if "operator" in effective_allowed:
+            effective_allowed.update({"staff", "admin", "super_admin"})
+
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
             @functools.wraps(fn)
             def wrapper(*args: Any, **kwargs: Any) -> Any:
                 user = get_current_user()
                 if user is None:
                     return jsonify({"error": "Authentication required."}), 401
-                if user["role"] not in allowed_roles:
+                if user["role"] not in effective_allowed:
+                    app.logger.warning(
+                        "RBAC denied role=%s on %s %s from %s",
+                        user["role"],
+                        request.method,
+                        request.path,
+                        _client_ip(),
+                    )
                     return jsonify({"error": "You do not have permission for this action."}), 403
                 return fn(*args, **kwargs)
 
@@ -347,24 +417,30 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     # ---------- Helpers ----------
 
     def _public_settings(conn: sqlite3.Connection) -> dict[str, Any]:
+        cached = cache.get_json("falcon:v1:pub:settings")
+        if isinstance(cached, dict):
+            return cached
         row = conn.execute("SELECT * FROM settings WHERE id = 1").fetchone()
         if row is None:
-            return {
+            payload = {
                 "workspace_name": "Falcon Logistics",
                 "support_email": "contact@falconlogistic.in",
                 "support_phone": "+91 9028 63 7494",
                 "support_address": "Kashish Pride, Spine Road, Moshi, Pune, India - 412105",
                 "hero_bg_opacity": 24,
             }
-        keys = row.keys()
-        opacity = int(row["hero_bg_opacity"]) if "hero_bg_opacity" in keys and row["hero_bg_opacity"] is not None else 24
-        return {
-            "workspace_name": row["workspace_name"],
-            "support_email": row["support_email"],
-            "support_phone": row["support_phone"],
-            "support_address": row["support_address"],
-            "hero_bg_opacity": max(0, min(100, opacity)),
-        }
+        else:
+            keys = row.keys()
+            opacity = int(row["hero_bg_opacity"]) if "hero_bg_opacity" in keys and row["hero_bg_opacity"] is not None else 24
+            payload = {
+                "workspace_name": row["workspace_name"],
+                "support_email": row["support_email"],
+                "support_phone": row["support_phone"],
+                "support_address": row["support_address"],
+                "hero_bg_opacity": max(0, min(100, opacity)),
+            }
+        cache.set_json("falcon:v1:pub:settings", payload, ttl_seconds=300)
+        return payload
 
     def _serialize_user(row: sqlite3.Row) -> dict[str, Any]:
         return {
@@ -528,17 +604,22 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     def _homepage_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         """Return persisted hero background image and opacity."""
+        cached = cache.get_json("falcon:v1:pub:homepage")
+        if isinstance(cached, dict):
+            return cached
         pub = _public_settings(conn)
         row = conn.execute("SELECT * FROM settings WHERE id = 1").fetchone()
         bg_stored = row["hero_bg_stored_name"] if row and "hero_bg_stored_name" in row.keys() else None
         bg_url = f"/media/homepage/{bg_stored}" if bg_stored else "/static/images/slides/slide-3-falcon.webp"
 
-        return {
+        payload = {
             "hero_bg_opacity": pub["hero_bg_opacity"],
             "hero_bg_url": bg_url,
             "hero_bg_fallback_url": "/static/images/slides/slide-3-falcon.jpg",
             "hero_bg_is_custom": bool(bg_stored),
         }
+        cache.set_json("falcon:v1:pub:homepage", payload, ttl_seconds=300)
+        return payload
 
     def _shipment_events(conn: sqlite3.Connection, row: sqlite3.Row) -> list[dict[str, Any]]:
         events = conn.execute(
@@ -790,9 +871,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def health_check() -> tuple[Response, int]:
         try:
             get_db().execute("SELECT 1").fetchone()
-            return jsonify({"status": "ok", "database": "ok"}), 200
+            return jsonify({"status": "ok", "database": "ok", "cache": cache.status()}), 200
         except Exception:
-            return jsonify({"status": "error", "database": "unavailable"}), 500
+            return jsonify({"status": "error", "database": "unavailable", "cache": cache.status()}), 500
 
     @app.get("/api/auth/session")
     def auth_session() -> Response:
@@ -812,6 +893,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         login_bucket = f"login:{_client_ip()}"
         allowed, retry_after = _rate_limit_check(login_bucket, limit=15, window_sec=300, record=False)
         if not allowed:
+            app.logger.warning("Rate limit exceeded on login from %s", _client_ip())
             resp = jsonify({"error": f"Too many sign-in attempts. Wait {retry_after} seconds and try again."})
             resp.headers["Retry-After"] = str(retry_after)
             return resp, 429
@@ -834,6 +916,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         if row is None or not check_password_hash(row["password_hash"], password):
             _rate_limit_check(login_bucket, limit=15, window_sec=300, record=True)
+            app.logger.warning("Failed login attempt from %s", _client_ip())
             return jsonify({"error": "Invalid email or password."}), 401
         if row["deleted_at"] is not None or not row["is_active"]:
             _rate_limit_check(login_bucket, limit=15, window_sec=300, record=True)
@@ -878,6 +961,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if not cleaned_awb or len(cleaned_awb) > 40:
             return jsonify({"error": "Please enter a valid AWB number."}), 400
 
+        cache_key = f"falcon:v1:track:{cleaned_awb}"
+        cached_track = cache.get_json(cache_key)
+        if isinstance(cached_track, dict):
+            return jsonify(cached_track), 200
+
         conn = get_db()
         row = conn.execute(
             "SELECT * FROM shipments WHERE awb = ? AND archived_at IS NULL",
@@ -890,32 +978,29 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         mime = row["receipt_mime_type"] or ""
         events = _shipment_events(conn, row)
 
-        return (
-            jsonify(
-                {
-                    "awb": row["awb"],
-                    "status": row["status"],
-                    "courier_company": row["courier_company"],
-                    "shipment_mode": row["shipment_mode"],
-                    "service_type": row["service_type"],
-                    "shipment_type": row["shipment_type"],
-                    "booking_date": row["booking_date"],
-                    "delivery_date": row["delivery_date"],
-                    "origin": _public_route_label(
-                        row["consignor_city"], row["consignor_state"], row["consignor_country"], row["consignor_pincode"]
-                    ),
-                    "destination": _public_route_label(
-                        row["receiver_city"], row["receiver_state"], row["receiver_country"], row["receiver_pincode"]
-                    ),
-                    "has_receipt": has_receipt,
-                    "receipt_is_image": has_receipt and mime.startswith("image/"),
-                    "receipt_name": row["receipt_original_name"] if has_receipt else None,
-                    "receipt_url": f"/api/public/track/{row['awb']}/receipt" if has_receipt else None,
-                    "events": events,
-                }
+        payload_out = {
+            "awb": row["awb"],
+            "status": row["status"],
+            "courier_company": row["courier_company"],
+            "shipment_mode": row["shipment_mode"],
+            "service_type": row["service_type"],
+            "shipment_type": row["shipment_type"],
+            "booking_date": row["booking_date"],
+            "delivery_date": row["delivery_date"],
+            "origin": _public_route_label(
+                row["consignor_city"], row["consignor_state"], row["consignor_country"], row["consignor_pincode"]
             ),
-            200,
-        )
+            "destination": _public_route_label(
+                row["receiver_city"], row["receiver_state"], row["receiver_country"], row["receiver_pincode"]
+            ),
+            "has_receipt": has_receipt,
+            "receipt_is_image": has_receipt and mime.startswith("image/"),
+            "receipt_name": row["receipt_original_name"] if has_receipt else None,
+            "receipt_url": f"/api/public/track/{row['awb']}/receipt" if has_receipt else None,
+            "events": events,
+        }
+        cache.set_json(cache_key, payload_out, ttl_seconds=120)
+        return jsonify(payload_out), 200
 
     @app.get("/api/public/track/<awb>/receipt")
     def public_track_receipt(awb: str) -> Any:
@@ -950,6 +1035,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def dashboard_data() -> Response:
         conn = get_db()
         branch = clean_str(request.args.get("branch"))
+        branch_key = branch.lower() if (branch and branch.lower() != "all") else "all"
+        dash_cache_key = f"falcon:v1:dash:{branch_key}"
+        cached_dash = cache.get_json(dash_cache_key)
+        if isinstance(cached_dash, dict):
+            return jsonify(cached_dash)
+
         branch_clause = "AND branch = ?" if (branch and branch.lower() != "all") else ""
         branch_params: list[Any] = [branch] if branch_clause else []
 
@@ -1024,33 +1115,33 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             ).fetchall()
         ]
 
-        return jsonify(
-            {
-                "today": today_dt.isoformat(),
-                "total_shipments": agg["total_shipments"] or 0,
-                "in_motion_shipments": agg["in_motion_shipments"] or 0,
-                "delivered_shipments": agg["delivered_shipments"] or 0,
-                "current_month_revenue": round(float(agg["current_month_revenue"] or 0), 2),
-                "open_cod_amount": round(float(agg["open_cod_amount"] or 0), 2),
-                "total_weight": round(float(agg["total_weight"] or 0), 2),
-                "status_breakdown": status_counts,
-                "seven_day_activity": days,
-                "recent_shipments": [
-                    {
-                        "id": r["id"],
-                        "awb": r["awb"],
-                        "receiver_name": r["receiver_name"],
-                        "route": f"{r['consignor_city'] or r['consignor_pincode']} → {r['receiver_city'] or r['receiver_pincode']}",
-                        "courier_company": r["courier_company"],
-                        "booking_date": r["booking_date"],
-                        "status": r["status"],
-                        "rate": r["rate"],
-                    }
-                    for r in recent
-                ],
-                "branches": branches,
-            }
-        )
+        dash_payload = {
+            "today": today_dt.isoformat(),
+            "total_shipments": agg["total_shipments"] or 0,
+            "in_motion_shipments": agg["in_motion_shipments"] or 0,
+            "delivered_shipments": agg["delivered_shipments"] or 0,
+            "current_month_revenue": round(float(agg["current_month_revenue"] or 0), 2),
+            "open_cod_amount": round(float(agg["open_cod_amount"] or 0), 2),
+            "total_weight": round(float(agg["total_weight"] or 0), 2),
+            "status_breakdown": status_counts,
+            "seven_day_activity": days,
+            "recent_shipments": [
+                {
+                    "id": r["id"],
+                    "awb": r["awb"],
+                    "receiver_name": r["receiver_name"],
+                    "route": f"{r['consignor_city'] or r['consignor_pincode']} → {r['receiver_city'] or r['receiver_pincode']}",
+                    "courier_company": r["courier_company"],
+                    "booking_date": r["booking_date"],
+                    "status": r["status"],
+                    "rate": r["rate"],
+                }
+                for r in recent
+            ],
+            "branches": branches,
+        }
+        cache.set_json(dash_cache_key, dash_payload, ttl_seconds=60)
+        return jsonify(dash_payload)
 
     # ---------- Shipments CRUD & Receipts ----------
 
@@ -1059,8 +1150,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def list_shipments() -> Response:
         conn = get_db()
         where_sql, params = _build_shipment_filter(request.args)
-        limit = min(max(int(request.args.get("limit", 100) or 100), 1), 500)
-        offset = max(int(request.args.get("offset", 0) or 0), 0)
+        try:
+            limit = min(max(int(request.args.get("limit", 25) or 25), 1), 500)
+        except ValueError:
+            limit = 25
+        try:
+            raw_page = request.args.get("page")
+            if raw_page is not None and str(raw_page).strip() != "":
+                page = max(int(raw_page), 1)
+                offset = (page - 1) * limit
+            else:
+                offset = max(int(request.args.get("offset", 0) or 0), 0)
+                page = (offset // limit) + 1
+        except ValueError:
+            offset = 0
+            page = 1
 
         total = conn.execute(f"SELECT COUNT(*) AS c FROM shipments {where_sql}", params).fetchone()["c"]
         rows = conn.execute(
@@ -1073,16 +1177,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             [*params, limit, offset],
         ).fetchall()
 
-        couriers = [
-            r["courier_company"]
-            for r in conn.execute(
-                "SELECT DISTINCT courier_company FROM shipments WHERE archived_at IS NULL ORDER BY courier_company"
-            ).fetchall()
-        ]
+        couriers = cache.get_json("falcon:v1:shipments:couriers")
+        if not isinstance(couriers, list):
+            couriers = [
+                r["courier_company"]
+                for r in conn.execute(
+                    "SELECT DISTINCT courier_company FROM shipments WHERE archived_at IS NULL ORDER BY courier_company"
+                ).fetchall()
+            ]
+            cache.set_json("falcon:v1:shipments:couriers", couriers, ttl_seconds=300)
 
+        total_pages = max(1, math.ceil(total / limit)) if limit > 0 else 1
         return jsonify(
             {
                 "total": total,
+                "limit": limit,
+                "offset": offset,
+                "page": page,
+                "total_pages": total_pages,
+                "has_prev": offset > 0,
+                "has_next": (offset + len(rows)) < total,
                 "shipments": [_serialize_shipment(r) for r in rows],
                 "couriers": couriers,
             }
@@ -1291,6 +1405,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             raise
 
         created = conn.execute("SELECT * FROM shipments WHERE id = ?", (ship_id,)).fetchone()
+        _invalidate_shipment_caches(created["awb"])
         result = _serialize_shipment(created)
         result["events"] = _shipment_events(conn, created)
         return jsonify(result), 201
@@ -1410,6 +1525,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             _delete_receipt_on_disk(old_stored)
 
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        _invalidate_shipment_caches(existing["awb"])
+        _invalidate_shipment_caches(updated["awb"])
         result = _serialize_shipment(updated)
         result["events"] = _shipment_events(conn, updated)
         return jsonify(result), 200
@@ -1450,6 +1567,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
 
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        _invalidate_shipment_caches(updated["awb"])
         result = _serialize_shipment(updated)
         result["events"] = _shipment_events(conn, updated)
         return jsonify(result), 200
@@ -1495,6 +1613,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             _delete_receipt_on_disk(old_stored)
 
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        _invalidate_shipment_caches(updated["awb"])
         return jsonify(_serialize_shipment(updated)), 200
 
     @app.delete("/api/shipments/<int:shipment_id>/receipt")
@@ -1520,6 +1639,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
         _delete_receipt_on_disk(old_stored)
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        _invalidate_shipment_caches(updated["awb"])
         return jsonify(_serialize_shipment(updated)), 200
 
     @app.get("/api/shipments/<int:shipment_id>/receipt")
@@ -1548,24 +1668,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @role_required("admin", "operator")
     def archive_shipment(shipment_id: int) -> tuple[Response, int]:
         conn = get_db()
-        row = conn.execute("SELECT id FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        row = conn.execute("SELECT id, awb FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
         if row is None:
             return jsonify({"error": "Shipment not found."}), 404
         now = utc_now_iso()
         with transaction(conn):
             conn.execute("UPDATE shipments SET archived_at = ?, updated_at = ? WHERE id = ?", (now, now, shipment_id))
+        _invalidate_shipment_caches(row["awb"])
         return jsonify({"ok": True}), 200
 
     @app.post("/api/shipments/<int:shipment_id>/restore")
     @role_required("admin", "operator")
     def restore_shipment(shipment_id: int) -> tuple[Response, int]:
         conn = get_db()
-        row = conn.execute("SELECT id FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        row = conn.execute("SELECT id, awb FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
         if row is None:
             return jsonify({"error": "Shipment not found."}), 404
         now = utc_now_iso()
         with transaction(conn):
             conn.execute("UPDATE shipments SET archived_at = NULL, updated_at = ? WHERE id = ?", (now, shipment_id))
+        _invalidate_shipment_caches(row["awb"])
         return jsonify({"ok": True}), 200
 
     @app.delete("/api/shipments/<int:shipment_id>")
@@ -1588,6 +1710,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             conn.execute("DELETE FROM shipment_status_events WHERE shipment_id = ?", (shipment_id,))
             conn.execute("DELETE FROM shipments WHERE id = ?", (shipment_id,))
         _delete_receipt_on_disk(stored_receipt)
+        _invalidate_shipment_caches(existing["awb"])
         return jsonify({"ok": True, "deleted_id": shipment_id, "awb": existing["awb"]}), 200
 
     # ---------- Bulk Excel Import ----------
@@ -1719,6 +1842,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 )
                 imported_awbs.append(data["awb"])
 
+        _invalidate_shipment_caches(None)
         return jsonify(
             {
                 "imported_count": len(imported_awbs),
@@ -1732,12 +1856,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def _active_admin_count(conn: sqlite3.Connection, exclude_user_id: int | None = None) -> int:
         if exclude_user_id is not None:
             row = conn.execute(
-                "SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND is_active = 1 AND deleted_at IS NULL AND id != ?",
+                "SELECT COUNT(*) AS c FROM users WHERE role IN ('admin', 'super_admin') AND is_active = 1 AND deleted_at IS NULL AND id != ?",
                 (exclude_user_id,),
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND is_active = 1 AND deleted_at IS NULL"
+                "SELECT COUNT(*) AS c FROM users WHERE role IN ('admin', 'super_admin') AND is_active = 1 AND deleted_at IS NULL"
             ).fetchone()
         return row["c"]
 
@@ -1761,6 +1885,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def create_user() -> tuple[Response, int]:
         payload = _extract_payload()
         data, errors = validate_user_payload(payload, is_create=True)
+        actor = get_current_user()
+        if data.get("role") == "super_admin" and (not actor or actor["role"] != "super_admin"):
+            return jsonify({"error": "Only a Super Admin can create Super Admin accounts."}), 403
+
         conn = get_db()
         if data.get("email") and conn.execute("SELECT id FROM users WHERE email = ?", (data["email"],)).fetchone():
             errors["email"] = "A team member with this email already exists."
@@ -1793,14 +1921,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         payload = _extract_payload()
         data, errors = validate_user_payload(payload, is_create=False)
+        actor = get_current_user()
+        if (existing["role"] == "super_admin" or data.get("role") == "super_admin") and (
+            not actor or actor["role"] != "super_admin"
+        ):
+            return jsonify({"error": "Only a Super Admin can manage Super Admin privileges."}), 403
+
         if data.get("email") and conn.execute(
             "SELECT id FROM users WHERE email = ? AND id != ?", (data["email"], user_id)
         ).fetchone():
             errors["email"] = "Another team member already uses this email."
 
         # Prevent removing the last active administrator's access
-        will_be_active_admin = data["role"] == "admin" and data["is_active"] == 1 and existing["deleted_at"] is None
-        if existing["role"] == "admin" and existing["is_active"] == 1 and not will_be_active_admin:
+        will_be_active_admin = data["role"] in ("admin", "super_admin") and data["is_active"] == 1 and existing["deleted_at"] is None
+        if existing["role"] in ("admin", "super_admin") and existing["is_active"] == 1 and not will_be_active_admin:
             if _active_admin_count(conn, exclude_user_id=user_id) == 0:
                 errors["role"] = "Cannot demote or deactivate the only active administrator."
 
@@ -1831,10 +1965,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return jsonify({"error": "Team member not found."}), 404
 
         current = get_current_user()
+        if existing["role"] == "super_admin" and (not current or current["role"] != "super_admin"):
+            return jsonify({"error": "Only a Super Admin can archive a Super Admin account."}), 403
         if current and current["id"] == user_id:
             return jsonify({"error": "You cannot archive your own active administrator account."}), 400
 
-        if existing["role"] == "admin" and _active_admin_count(conn, exclude_user_id=user_id) == 0:
+        if existing["role"] in ("admin", "super_admin") and _active_admin_count(conn, exclude_user_id=user_id) == 0:
             return jsonify({"error": "Cannot archive the only active administrator."}), 400
 
         now = utc_now_iso()
@@ -1933,6 +2069,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     now,
                 ),
             )
+        _invalidate_settings_caches()
         return get_settings(), 200
 
     # ---------- Admin Home Page Media & Opacity Endpoints ----------
@@ -2006,6 +2143,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if old_stored and old_stored != new_stored:
             _delete_media_on_disk(app.config["HOMEPAGE_MEDIA_DIR"], old_stored)
 
+        _invalidate_settings_caches()
         return jsonify(_homepage_payload(conn)), 200
 
     @app.post("/api/pickup-addresses")

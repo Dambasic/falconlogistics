@@ -8,6 +8,8 @@ document.addEventListener("DOMContentLoaded", () => {
     user: null,
     activeSection: "overview",
     shipments: [],
+    shipmentsPage: 1,
+    shipmentsLimit: 25,
     pickupAddresses: [],
     settings: null,
     dashboardData: null,
@@ -22,6 +24,43 @@ document.addEventListener("DOMContentLoaded", () => {
     cameraStream: null,
     cameraTimer: null,
   };
+
+  function renderTableSkeleton(tbody, colCount, rowCount = 4) {
+    if (!tbody) return;
+    tbody.replaceChildren();
+    tbody.classList.add("skeleton");
+    tbody.setAttribute("aria-busy", "true");
+    for (let r = 0; r < rowCount; r += 1) {
+      const cells = [];
+      for (let c = 0; c < colCount; c += 1) {
+        cells.push(el("td", {}, [el("span", { className: `skeleton-bar${c === 0 ? " is-lg" : ""}` })]));
+      }
+      tbody.appendChild(el("tr", { "aria-hidden": "true" }, cells));
+    }
+  }
+
+  function clearTableBusy(tbody) {
+    if (!tbody) return;
+    tbody.classList.remove("skeleton");
+    tbody.removeAttribute("aria-busy");
+  }
+
+  let documentsLoadPromise = null;
+  function ensureDocumentsLoaded() {
+    if (window.buildInvoiceDocument && window.buildBillTDocument) {
+      return Promise.resolve(true);
+    }
+    if (documentsLoadPromise) return documentsLoadPromise;
+    documentsLoadPromise = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "/static/js/documents.min.js?v=24";
+      s.async = true;
+      s.onload = () => resolve(Boolean(window.buildInvoiceDocument && window.buildBillTDocument));
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+    return documentsLoadPromise;
+  }
 
   // ---------- Utility Helpers ----------
 
@@ -194,11 +233,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function isOperatorOrAdmin() {
-    return state.user && (state.user.role === "admin" || state.user.role === "operator");
+    return state.user && ["super_admin", "admin", "staff", "operator"].includes(state.user.role);
   }
 
   function isAdmin() {
-    return state.user && state.user.role === "admin";
+    return state.user && ["super_admin", "admin"].includes(state.user.role);
   }
 
   async function initSession() {
@@ -742,6 +781,9 @@ document.addEventListener("DOMContentLoaded", () => {
       day: "numeric",
     });
 
+    const recentTbody = document.getElementById("recent-shipments-body");
+    renderTableSkeleton(recentTbody, 7, 4);
+
     try {
       const data = await apiFetch(`/api/dashboard?branch=${encodeURIComponent(branch)}`);
       state.dashboardData = data;
@@ -763,7 +805,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Recent table
       const tbody = document.getElementById("recent-shipments-body");
-      tbody.innerHTML = "";
+      clearTableBusy(tbody);
+      tbody.replaceChildren();
       const recent = data.recent_shipments || [];
       if (!recent.length) {
         const tr = el("tr", {}, [
@@ -809,11 +852,16 @@ document.addEventListener("DOMContentLoaded", () => {
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo) params.set("date_to", dateTo);
     params.set("archived", archived || "0");
+    params.set("limit", String(state.shipmentsLimit));
+    params.set("page", String(state.shipmentsPage));
     return params;
   }
 
   async function loadShipments() {
     const params = shipmentQueryParams();
+    const tbody = document.getElementById("shipments-table-body");
+    const pagBar = document.getElementById("shipments-pagination");
+    renderTableSkeleton(tbody, 8, 5);
     try {
       const data = await apiFetch(`/api/shipments?${params.toString()}`);
       state.shipments = data.shipments || [];
@@ -826,8 +874,18 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("shipments-count-summary").textContent =
         `${data.total} shipment${data.total === 1 ? "" : "s"} matching current filters`;
 
-      const tbody = document.getElementById("shipments-table-body");
-      tbody.innerHTML = "";
+      if (pagBar) {
+        const totalPages = Math.max(1, Number(data.total_pages || 1));
+        const curPage = Math.max(1, Number(data.page || state.shipmentsPage || 1));
+        state.shipmentsPage = curPage;
+        pagBar.hidden = data.total <= state.shipmentsLimit && curPage === 1;
+        document.getElementById("shipments-page-info").textContent = `Page ${curPage} of ${totalPages} (${data.total} total)`;
+        document.getElementById("shipments-prev-btn").disabled = !data.has_prev;
+        document.getElementById("shipments-next-btn").disabled = !data.has_next;
+      }
+
+      clearTableBusy(tbody);
+      tbody.replaceChildren();
       if (!state.shipments.length) {
         tbody.appendChild(
           el("tr", {}, [
@@ -861,16 +919,31 @@ document.addEventListener("DOMContentLoaded", () => {
         );
       });
     } catch (err) {
+      clearTableBusy(tbody);
       showToast(err.message, "error");
     }
   }
 
+  document.getElementById("shipments-prev-btn")?.addEventListener("click", () => {
+    if (state.shipmentsPage > 1) {
+      state.shipmentsPage -= 1;
+      loadShipments();
+    }
+  });
+
+  document.getElementById("shipments-next-btn")?.addEventListener("click", () => {
+    state.shipmentsPage += 1;
+    loadShipments();
+  });
+
   document.getElementById("shipments-filter-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    state.shipmentsPage = 1;
     loadShipments();
   });
 
   document.getElementById("filter-archived").addEventListener("change", () => {
+    state.shipmentsPage = 1;
     loadShipments();
   });
 
@@ -881,6 +954,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("filter-date-from").value = "";
     document.getElementById("filter-date-to").value = "";
     document.getElementById("filter-archived").value = "0";
+    state.shipmentsPage = 1;
     loadShipments();
   });
 
@@ -1125,7 +1199,20 @@ document.addEventListener("DOMContentLoaded", () => {
           textContent: isCurrent ? `${st} (Current)` : st,
         });
         btn.addEventListener("click", async () => {
-          actionsGrid.querySelectorAll("button").forEach((b) => (b.disabled = true));
+          const previousSnapshot = { ...s, events: [...(s.events || [])] };
+          const optimisticLoc = locInput.value.trim() || s.branch || "";
+          const optimisticNote = noteInput.value.trim() || `Status updated to ${st}`;
+          renderScanQuickResult({
+            ...s,
+            status: st,
+            events: [
+              ...(s.events || []),
+              { id: -1, status: st, location: optimisticLoc, note: optimisticNote, event_at: new Date().toISOString() },
+            ],
+          });
+          scanFeedback.className = "alert alert-info";
+          scanFeedback.textContent = `Saving ${s.awb} as "${st}"...`;
+          scanFeedback.hidden = false;
           try {
             const updated = await apiFetch(`/api/shipments/${s.id}/status`, {
               method: "POST",
@@ -1142,10 +1229,10 @@ document.addEventListener("DOMContentLoaded", () => {
             showToast(`${updated.awb} marked ${updated.status}.`, "success");
             refreshActiveViews();
           } catch (err) {
+            renderScanQuickResult(previousSnapshot);
             scanFeedback.className = "alert alert-error";
             scanFeedback.textContent = err.message;
             scanFeedback.hidden = false;
-            actionsGrid.querySelectorAll("button").forEach((b) => (b.disabled = false));
           }
         });
         actionsGrid.appendChild(btn);
@@ -1870,11 +1957,17 @@ document.addEventListener("DOMContentLoaded", () => {
   async function openDocumentPreview(shipmentOrId, mode = "invoice") {
     docPreviewMode = mode === "billt" ? "billt" : "invoice";
     try {
-      if (typeof shipmentOrId === "number" || typeof shipmentOrId === "string") {
-        docPreviewShipment = await apiFetch(`/api/shipments/${shipmentOrId}`);
-      } else {
-        docPreviewShipment = shipmentOrId;
+      const [docsReady, fetchedShipment] = await Promise.all([
+        ensureDocumentsLoaded(),
+        typeof shipmentOrId === "number" || typeof shipmentOrId === "string"
+          ? apiFetch(`/api/shipments/${shipmentOrId}`)
+          : Promise.resolve(shipmentOrId),
+      ]);
+      if (!docsReady) {
+        showToast("Printable document module could not be loaded.", "error");
+        return;
       }
+      docPreviewShipment = fetchedShipment;
       renderDocumentPreview();
       openDialog("doc-print-dialog");
     } catch (err) {
@@ -1992,20 +2085,39 @@ document.addEventListener("DOMContentLoaded", () => {
     const s = state.activeDetailShipment;
     if (!s) return;
     const btn = document.getElementById("detail-status-submit");
+    const nextStatus = document.getElementById("detail-new-status").value;
+    const nextLocation = document.getElementById("detail-status-location").value.trim();
+    const nextNote = document.getElementById("detail-status-note").value.trim();
+    const snapshot = { ...s, events: [...(s.events || [])] };
+    renderDetailDialog({
+      ...s,
+      status: nextStatus,
+      events: [
+        ...(s.events || []),
+        {
+          id: -1,
+          status: nextStatus,
+          location: nextLocation || s.branch || "",
+          note: nextNote || `Status updated to ${nextStatus}`,
+          event_at: new Date().toISOString(),
+        },
+      ],
+    });
     btn.disabled = true;
     try {
       const updated = await apiFetch(`/api/shipments/${s.id}/status`, {
         method: "POST",
         json: {
-          status: document.getElementById("detail-new-status").value,
-          location: document.getElementById("detail-status-location").value.trim(),
-          note: document.getElementById("detail-status-note").value.trim(),
+          status: nextStatus,
+          location: nextLocation,
+          note: nextNote,
         },
       });
       renderDetailDialog(updated);
       showToast(`Status updated to ${updated.status}.`, "success");
       refreshActiveViews();
     } catch (err) {
+      renderDetailDialog(snapshot);
       showToast(err.message, "error");
     } finally {
       btn.disabled = false;
@@ -2411,11 +2523,13 @@ document.addEventListener("DOMContentLoaded", () => {
     wrap.hidden = false;
     addBtn.hidden = false;
 
+    const tbody = document.getElementById("users-table-body");
+    renderTableSkeleton(tbody, 6, 3);
     try {
       const inc = usersShowArchived.checked ? "1" : "0";
       const data = await apiFetch(`/api/users?include_deleted=${inc}`);
-      const tbody = document.getElementById("users-table-body");
-      tbody.innerHTML = "";
+      clearTableBusy(tbody);
+      tbody.replaceChildren();
       (data.users || []).forEach((u) => {
         const isArchived = Boolean(u.deleted_at);
         const statusChip = isArchived

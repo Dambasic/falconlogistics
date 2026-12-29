@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,7 +21,7 @@ except ImportError:  # pragma: no cover — fallback when psycopg isn't installe
 
 BASE_DIR = Path(__file__).resolve().parent
 
-VALID_ROLES = ("admin", "operator", "viewer")
+VALID_ROLES = ("super_admin", "admin", "staff", "operator", "viewer")
 VALID_BOOKING_TYPES = (
     "Cash",
     "Credit without quotation",
@@ -178,13 +180,45 @@ class PostgresCompatCursor:
         return [CompatRow(r) for r in self._cur.fetchall()]
 
 
+_pg_pool_lock = threading.Lock()
+_pg_pools: dict[str, queue.LifoQueue[Any]] = {}
+
+
+def _get_pg_pool(dsn: str) -> queue.LifoQueue[Any]:
+    with _pg_pool_lock:
+        pool = _pg_pools.get(dsn)
+        if pool is None:
+            pool = queue.LifoQueue(maxsize=6)
+            _pg_pools[dsn] = pool
+        return pool
+
+
 class PostgresCompatConnection:
-    """Thin wrapper mimicking sqlite3.Connection over psycopg for seamless Postgres persistence."""
+    """Thin pooled wrapper mimicking sqlite3.Connection over psycopg for seamless Postgres persistence."""
 
     def __init__(self, dsn: str) -> None:
         if psycopg is None:
             raise RuntimeError("psycopg[binary] must be installed to connect to PostgreSQL.")
-        self._conn = psycopg.connect(dsn, autocommit=False, row_factory=dict_row)
+        self._dsn = dsn
+        self._pool = _get_pg_pool(dsn)
+        self._conn = None
+        while True:
+            try:
+                candidate = self._pool.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if not candidate.closed:
+                    candidate.rollback()
+                    self._conn = candidate
+                    break
+            except Exception:
+                try:
+                    candidate.close()
+                except Exception:
+                    pass
+        if self._conn is None:
+            self._conn = psycopg.connect(dsn, autocommit=False, row_factory=dict_row)
         self.is_postgres = True
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> PostgresCompatCursor:
@@ -205,7 +239,20 @@ class PostgresCompatConnection:
         self._conn.rollback()
 
     def close(self) -> None:
-        self._conn.close()
+        conn = self._conn
+        if conn is None:
+            return
+        try:
+            if not conn.closed:
+                conn.rollback()
+                self._pool.put_nowait(conn)
+                return
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 def get_connection(db_path: str | Path | None = None) -> Any:
@@ -292,7 +339,7 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     phone TEXT NOT NULL DEFAULT '',
     branch TEXT NOT NULL DEFAULT 'Pune',
-    role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('admin', 'operator', 'viewer')),
+    role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('super_admin', 'admin', 'staff', 'operator', 'viewer')),
     password_hash TEXT NOT NULL,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     deleted_at TEXT NULL,
@@ -407,6 +454,10 @@ CREATE INDEX IF NOT EXISTS idx_shipments_awb ON shipments(awb);
 CREATE INDEX IF NOT EXISTS idx_shipments_status ON shipments(status);
 CREATE INDEX IF NOT EXISTS idx_shipments_booking_date ON shipments(booking_date);
 CREATE INDEX IF NOT EXISTS idx_shipments_archived ON shipments(archived_at);
+CREATE INDEX IF NOT EXISTS idx_shipments_active_booking ON shipments(archived_at, booking_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_shipments_active_status_branch ON shipments(archived_at, branch, status);
+CREATE INDEX IF NOT EXISTS idx_shipments_courier ON shipments(courier_company);
+CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active, deleted_at);
 
 CREATE TABLE IF NOT EXISTS shipment_status_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -442,7 +493,7 @@ POSTGRES_SCHEMA_STATEMENTS = (
         email TEXT NOT NULL UNIQUE,
         phone TEXT NOT NULL DEFAULT '',
         branch TEXT NOT NULL DEFAULT 'Pune',
-        role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('admin', 'operator', 'viewer')),
+        role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('super_admin', 'admin', 'staff', 'operator', 'viewer')),
         password_hash TEXT NOT NULL,
         is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
         deleted_at TEXT NULL,
@@ -561,6 +612,10 @@ POSTGRES_SCHEMA_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_shipments_status ON shipments(status)",
     "CREATE INDEX IF NOT EXISTS idx_shipments_booking_date ON shipments(booking_date)",
     "CREATE INDEX IF NOT EXISTS idx_shipments_archived ON shipments(archived_at)",
+    "CREATE INDEX IF NOT EXISTS idx_shipments_active_booking ON shipments(archived_at, booking_date DESC, id DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_shipments_active_status_branch ON shipments(archived_at, branch, status)",
+    "CREATE INDEX IF NOT EXISTS idx_shipments_courier ON shipments(courier_company)",
+    "CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active, deleted_at)",
     """
     CREATE TABLE IF NOT EXISTS shipment_status_events (
         id SERIAL PRIMARY KEY,
@@ -623,6 +678,10 @@ def init_db(db_path: str | Path | None = None) -> None:
             conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS hero_bg_stored_name TEXT NULL")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_number TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check")
+            conn.execute(
+                "ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('super_admin', 'admin', 'staff', 'operator', 'viewer'))"
+            )
             for slot, kicker, title, alt_text, default_url, ts in default_slides:
                 conn.execute(
                     """
@@ -667,6 +726,35 @@ def init_db(db_path: str | Path | None = None) -> None:
             conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_number TEXT NOT NULL DEFAULT ''")
         if "vehicle_type" not in shipment_cols:
             conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_type TEXT NOT NULL DEFAULT ''")
+
+        users_ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()
+        if users_ddl and "super_admin" not in (users_ddl["sql"] or ""):
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.executescript(
+                """
+                BEGIN;
+                CREATE TABLE users_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    phone TEXT NOT NULL DEFAULT '',
+                    branch TEXT NOT NULL DEFAULT 'Pune',
+                    role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('super_admin', 'admin', 'staff', 'operator', 'viewer')),
+                    password_hash TEXT NOT NULL,
+                    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                    deleted_at TEXT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO users_new (id, name, email, phone, branch, role, password_hash, is_active, deleted_at, created_at, updated_at)
+                SELECT id, name, email, phone, branch, role, password_hash, is_active, deleted_at, created_at, updated_at FROM users;
+                DROP TABLE users;
+                ALTER TABLE users_new RENAME TO users;
+                CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active, deleted_at);
+                COMMIT;
+                """
+            )
+            conn.execute("PRAGMA foreign_keys = ON;")
 
         for slot, kicker, title, alt_text, default_url, ts in default_slides:
             conn.execute(

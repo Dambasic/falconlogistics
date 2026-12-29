@@ -82,11 +82,21 @@
         </search>
 
         <div id="track-input-error" class="field-error" style="margin-top: 0.5rem;" role="alert" hidden></div>
-        <div id="track-loading" class="alert alert-info" style="margin-top: 1rem;" role="status" hidden>
-          Looking up shipment details...
-        </div>
+        <div id="track-loading" class="visually-hidden" role="status"></div>
         <div id="track-error" class="alert alert-error" style="margin-top: 1rem;" role="alert" hidden></div>
       </section>
+
+      <article id="track-skeleton" class="track-summary-card skeleton" style="margin-top: 1.5rem;" aria-busy="true" aria-hidden="true" hidden>
+        <div class="track-summary-header">
+          <span class="skeleton-bar is-lg" style="inline-size: 210px;"></span>
+          <span class="skeleton-bar" style="inline-size: 96px; block-size: 26px; border-radius: 999px;"></span>
+        </div>
+        <div class="track-meta-grid" style="margin-top: 1.15rem;">
+          <div><span class="skeleton-bar is-sm"></span><span class="skeleton-bar" style="margin-top: 0.45rem;"></span></div>
+          <div><span class="skeleton-bar is-sm"></span><span class="skeleton-bar" style="margin-top: 0.45rem;"></span></div>
+          <div><span class="skeleton-bar is-sm"></span><span class="skeleton-bar" style="margin-top: 0.45rem;"></span></div>
+        </div>
+      </article>
 
       <section id="track-result" class="track-result" aria-live="polite" hidden>
         <article class="track-summary-card">

@@ -526,3 +526,104 @@ def test_seo_endpoints_headers_and_rate_limiting(client):
     )
     assert blocked.status_code == 429
     assert "Retry-After" in blocked.headers
+
+
+def test_rbac_privilege_escalation_pagination_sqli_and_cache(client):
+    csrf = _login_admin(client)
+
+    # Admin cannot create a Super Admin account (privilege escalation prevention)
+    esc = client.post(
+        "/api/users",
+        json={
+            "name": "Rogue Super",
+            "email": "super@falconlogistics.local",
+            "phone": "+919820000001",
+            "branch": "Pune",
+            "role": "super_admin",
+            "is_active": True,
+            "password": "Password@123",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert esc.status_code == 403
+
+    # Admin creates a Staff account cleanly
+    staff_res = client.post(
+        "/api/users",
+        json={
+            "name": "Warehouse Staff",
+            "email": "staff@falconlogistics.local",
+            "phone": "+919820000002",
+            "branch": "Pune",
+            "role": "staff",
+            "is_active": True,
+            "password": "StaffPass@123",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert staff_res.status_code == 201
+
+    # DB-level pagination metadata works on /api/shipments
+    page1 = client.get("/api/shipments?limit=2&page=1")
+    assert page1.status_code == 200
+    p1 = page1.get_json()
+    assert p1["limit"] == 2
+    assert p1["page"] == 1
+    assert len(p1["shipments"]) == 2
+    assert p1["total"] >= 4
+    assert p1["has_prev"] is False
+    assert p1["has_next"] is True
+
+    page2 = client.get("/api/shipments?limit=2&page=2")
+    p2 = page2.get_json()
+    assert p2["page"] == 2
+    assert p2["has_prev"] is True
+    assert p2["shipments"][0]["id"] != p1["shipments"][0]["id"]
+
+    # SQL injection payload in search / tracking safely returns empty or 404 without bypassing query
+    sqli_search = client.get("/api/shipments?q=' OR '1'='1")
+    assert sqli_search.status_code == 200
+    assert sqli_search.get_json()["total"] == 0
+    assert client.get("/api/public/track/' OR '1'='1").status_code == 404
+
+    # Cache hit & invalidation test with in-memory store attached to CacheBackend
+    cache_obj = client.application.extensions["cache"]
+    backing = {}
+    cache_obj.enabled = True
+    cache_obj.backend = "mock-redis"
+    cache_obj.get_json = lambda k: backing.get(k)
+    cache_obj.set_json = lambda k, v, ttl_seconds=120: backing.__setitem__(k, v) or True
+    cache_obj.delete = lambda *ks: [backing.pop(k, None) for k in ks]
+    cache_obj.delete_prefix = lambda p: [backing.pop(k, None) for k in list(backing) if k.startswith(p)]
+
+    assert client.get("/api/public/track/FLC-SAMPLE-1001").status_code == 200
+    assert "falcon:v1:track:FLC-SAMPLE-1001" in backing
+
+    # Update status -> invalidates tracking cache
+    target_id = client.get("/api/shipments/by-awb/FLC-SAMPLE-1001").get_json()["id"]
+    up = client.post(
+        f"/api/shipments/{target_id}/status",
+        json={"status": "In Transit", "location": "Nashik Hub"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert up.status_code == 200
+    assert "falcon:v1:track:FLC-SAMPLE-1001" not in backing
+
+    # Sign in as Staff: allowed on shipments, blocked (403) on /api/users & /api/settings PUT
+    client.post("/api/auth/logout", headers={"X-CSRF-Token": csrf})
+    csrf_staff = _get_csrf(client)
+    login_staff = client.post(
+        "/api/auth/login",
+        json={"email": "staff@falconlogistics.local", "password": "StaffPass@123"},
+        headers={"X-CSRF-Token": csrf_staff},
+    )
+    assert login_staff.status_code == 200
+    csrf_staff = login_staff.get_json()["csrf_token"]
+    assert client.get("/api/shipments").status_code == 200
+    assert client.get("/api/users").status_code == 403
+    assert client.put("/api/settings", json={"workspace_name": "Hack"}, headers={"X-CSRF-Token": csrf_staff}).status_code == 403
+
+    # Gzip compression test in local/WSGI mode
+    gz = client.get("/", headers={"Accept-Encoding": "gzip"})
+    assert gz.status_code == 200
+    assert gz.headers.get("Content-Encoding") == "gzip"

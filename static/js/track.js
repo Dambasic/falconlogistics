@@ -7,7 +7,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const inputErrorEl = document.getElementById("track-input-error");
   const loadingEl = document.getElementById("track-loading");
   const errorEl = document.getElementById("track-error");
+  const skeletonEl = document.getElementById("track-skeleton");
   const resultEl = document.getElementById("track-result");
+  let lastStatusMsg = "";
 
   const resAwb = document.getElementById("res-awb");
   const resStatus = document.getElementById("res-status");
@@ -135,7 +137,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     awbInput.value = awb;
-    loadingEl.hidden = false;
+    const statusMsg = `Looking up shipment ${awb}`;
+    loadingEl.textContent = statusMsg === lastStatusMsg ? `${statusMsg}\u00A0` : statusMsg;
+    lastStatusMsg = statusMsg;
+    if (skeletonEl) skeletonEl.hidden = false;
     submitBtn.disabled = true;
     resultEl.hidden = true;
 
@@ -155,7 +160,8 @@ document.addEventListener("DOMContentLoaded", () => {
       errorEl.textContent = "Network error while looking up shipment. Please try again.";
       errorEl.hidden = false;
     } finally {
-      loadingEl.hidden = true;
+      loadingEl.textContent = "";
+      if (skeletonEl) skeletonEl.hidden = true;
       submitBtn.disabled = false;
     }
   }

@@ -118,6 +118,13 @@ The repository uses Vercel's zero-configuration Python/Flask layout (`app.py` ex
 1. Push this project directory (`falcon-logistics`) to a GitHub repository.
 2. In Vercel, click **Add New → Project** and import the repository (leave **Framework Preset** as **Other** / **Flask**).
 3. Add environment variable `SECRET_KEY` (a 64-character random hex string) under **Project Settings → Environment Variables**.
+4. Set `DATABASE_URL` (Neon Postgres connection string) and optionally `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (or `REDIS_URL`) for Redis caching, plus `PUBLIC_SITE_URL` / `GOOGLE_SITE_VERIFICATION` for SEO.
+
+### RBAC Roles
+- **`super_admin`:** Full system access, including managing `admin` and `super_admin` accounts.
+- **`admin`:** Authorized operations and user management (`admin`, `staff`, `operator`, `viewer`); blocked from creating or modifying `super_admin` accounts.
+- **`staff` / `operator`:** Shipment creation, editing, AWB scanning, status updates, receipt uploads, archive/restore, and bulk Excel import. Blocked from team/settings management.
+- **`viewer`:** Read-only access to the operations workspace.
 4. Deploy. On Vercel cold starts (`VERCEL=1`), the app stores showcase SQLite state in `/tmp/falcon_logistics.db` and seeds sample AWBs (`FLC-SAMPLE-1001` through `FLC-SAMPLE-1007`) automatically so `/`, `/about`, `/track`, and `/app` work immediately.
 
 > Note: Vercel serverless `/tmp` storage is ephemeral and resets on cold starts. Use a persistent server + disk volume for live production operations.
