@@ -106,7 +106,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (k === "className") node.className = v;
       else if (k === "textContent") node.textContent = v;
       else if (k === "dataset") Object.assign(node.dataset, v);
-      else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+      else if (k === "disabled" || k === "checked" || k === "hidden" || k === "selected" || k === "required" || k === "readOnly") {
+        node[k] = Boolean(v);
+      } else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
     });
     children.forEach((c) => {
       if (typeof c === "string") node.appendChild(document.createTextNode(c));
