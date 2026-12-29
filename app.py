@@ -11,10 +11,14 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
+import time
 import uuid
+from collections import deque
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+from xml.sax.saxutils import escape as xml_escape
 
 from flask import (
     Flask,
@@ -193,8 +197,49 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         g.current_user = row
         return row
 
+    rate_lock = threading.Lock()
+    rate_buckets: dict[str, deque[float]] = {}
+
+    def _client_ip() -> str:
+        forwarded = clean_str(request.headers.get("X-Forwarded-For"))
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+        return clean_str(request.remote_addr) or "unknown"
+
+    def _rate_limit_check(bucket: str, limit: int, window_sec: int, *, record: bool = True) -> tuple[bool, int]:
+        """Thread-safe sliding-window rate limiter; returns (allowed, retry_after_sec)."""
+        now = time.monotonic()
+        cutoff = now - window_sec
+        with rate_lock:
+            q = rate_buckets.get(bucket)
+            if q is None:
+                q = deque()
+                rate_buckets[bucket] = q
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                retry_after = max(1, int(window_sec - (now - q[0])) + 1)
+                return False, retry_after
+            if record:
+                q.append(now)
+            if len(rate_buckets) > 2048:
+                stale = [k for k, vals in rate_buckets.items() if not vals or vals[-1] <= cutoff]
+                for k in stale:
+                    rate_buckets.pop(k, None)
+            return True, 0
+
+    def _rate_limit_reset(bucket: str) -> None:
+        with rate_lock:
+            rate_buckets.pop(bucket, None)
+
     @app.before_request
-    def csrf_protect() -> Any:
+    def enforce_fetch_metadata_and_csrf() -> Any:
+        # Reject unexpected cross-site browser API/XHR probes before touching auth or session
+        if request.path.startswith("/api/"):
+            sec_site = clean_str(request.headers.get("Sec-Fetch-Site")).lower()
+            if sec_site == "cross-site":
+                return jsonify({"error": "Cross-site API requests are not permitted."}), 403
+
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             expected = session.get("_csrf_token")
             provided = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
@@ -204,14 +249,67 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.after_request
     def apply_security_headers(response: Response) -> Response:
+        is_https = request.is_secure or is_vercel or is_prod
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'self';",
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+
+        if request.path.startswith("/static/") or request.path in ("/favicon.ico", "/robots.txt", "/sitemap.xml"):
+            response.headers.setdefault("Cross-Origin-Resource-Policy", "cross-origin")
+        else:
+            response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+
+        if request.path == "/app" or request.path.startswith("/app/"):
+            response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
+        else:
+            response.headers.setdefault(
+                "Permissions-Policy",
+                "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            )
+
+        if is_https:
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains; preload",
+            )
+
+        csp = (
+            "default-src 'self'; "
+            "img-src 'self' data: blob:; "
+            "style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; "
+            "font-src 'self'; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'self';"
         )
+        if is_https:
+            csp += " upgrade-insecure-requests;"
+        response.headers.setdefault("Content-Security-Policy", csp)
+
+        # Cache & search indexing policies
+        if request.path.startswith("/static/"):
+            if response.status_code == 200:
+                if "v" in request.args:
+                    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                else:
+                    response.headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
+        elif request.path.startswith("/api/") or request.path == "/app" or request.path.startswith("/app/"):
+            response.headers["Cache-Control"] = "no-store, private"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+            response.headers.add("Vary", "Cookie")
+            response.headers.add("Vary", "Sec-Fetch-Site")
+        elif request.path.startswith("/media/") or request.path.startswith("/download/"):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        elif request.path in ("/", "/about", "/track"):
+            response.headers.setdefault("Cache-Control", "public, max-age=0, must-revalidate")
+            if request.path == "/track" and clean_str(request.args.get("awb")):
+                response.headers["X-Robots-Tag"] = "noindex, follow"
+
         return response
 
     @app.errorhandler(RequestEntityTooLarge)
@@ -529,14 +627,32 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         return where_sql, params
 
-    # ---------- HTML Surface Routes ----------
+    # ---------- HTML Surface & SEO Routes ----------
+
+    def _site_origin() -> str:
+        configured = os.environ.get("PUBLIC_SITE_URL", "").strip().rstrip("/")
+        if configured:
+            return configured
+        if is_vercel and "falconlogistics-winj" in request.host:
+            return "https://falconlogistics-winj.vercel.app"
+        return request.url_root.rstrip("/")
+
+    def _seo_context(canonical_path: str) -> dict[str, str]:
+        origin = _site_origin()
+        return {
+            "site_url": origin,
+            "canonical_url": f"{origin}{canonical_path}",
+            "og_image": f"{origin}/static/images/slides/slide-3-falcon.jpg",
+            "logo_url": f"{origin}/static/falcon-logo.png",
+            "google_site_verification": os.environ.get("GOOGLE_SITE_VERIFICATION", "").strip(),
+        }
 
     @app.get("/")
     def home_page() -> str:
         conn = get_db()
         contact = _public_settings(conn)
         homepage = _homepage_payload(conn)
-        return render_template("index.html", contact=contact, homepage=homepage)
+        return render_template("index.html", contact=contact, homepage=homepage, seo=_seo_context("/"))
 
     @app.get("/media/homepage/<path:stored_name>")
     def serve_homepage_media(stored_name: str) -> Any:
@@ -557,13 +673,60 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.get("/about")
     def about_page() -> str:
         contact = _public_settings(get_db())
-        return render_template("about.html", contact=contact)
+        return render_template("about.html", contact=contact, seo=_seo_context("/about"))
 
     @app.get("/track")
     def track_page() -> str:
         contact = _public_settings(get_db())
         initial_awb = clean_str(request.args.get("awb")).upper()
-        return render_template("track.html", contact=contact, initial_awb=initial_awb)
+        return render_template("track.html", contact=contact, initial_awb=initial_awb, seo=_seo_context("/track"))
+
+    @app.get("/robots.txt")
+    def robots_txt() -> Response:
+        origin = _site_origin()
+        lines = [
+            "User-agent: *",
+            "Allow: /",
+            "Allow: /about",
+            "Allow: /track",
+            "Disallow: /app",
+            "Disallow: /app/",
+            "Disallow: /api/",
+            "Disallow: /media/",
+            "Disallow: /download/",
+            "",
+            f"Sitemap: {origin}/sitemap.xml",
+            "",
+        ]
+        return Response("\n".join(lines), mimetype="text/plain; charset=utf-8")
+
+    @app.get("/sitemap.xml")
+    def sitemap_xml() -> Response:
+        origin = _site_origin()
+        today_str = date.today().isoformat()
+        entries = [
+            ("/", today_str, "weekly", "1.0"),
+            ("/track", today_str, "daily", "0.9"),
+            ("/about", today_str, "monthly", "0.8"),
+        ]
+        url_nodes = []
+        for path, lastmod, freq, prio in entries:
+            loc = xml_escape(f"{origin}{path}")
+            url_nodes.append(
+                f"  <url>\n"
+                f"    <loc>{loc}</loc>\n"
+                f"    <lastmod>{lastmod}</lastmod>\n"
+                f"    <changefreq>{freq}</changefreq>\n"
+                f"    <priority>{prio}</priority>\n"
+                f"  </url>"
+            )
+        xml_body = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "\n".join(url_nodes)
+            + "\n</urlset>\n"
+        )
+        return Response(xml_body, mimetype="application/xml; charset=utf-8")
 
     @app.get("/app")
     @app.get("/app/<path:subpath>")
@@ -646,10 +809,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.post("/api/auth/login")
     def auth_login() -> tuple[Response, int]:
+        login_bucket = f"login:{_client_ip()}"
+        allowed, retry_after = _rate_limit_check(login_bucket, limit=15, window_sec=300, record=False)
+        if not allowed:
+            resp = jsonify({"error": f"Too many sign-in attempts. Wait {retry_after} seconds and try again."})
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp, 429
+
         body = _extract_payload()
         email = clean_str(body.get("email")).lower()
         password = str(body.get("password") or "")
         if not email or not password:
+            _rate_limit_check(login_bucket, limit=15, window_sec=300, record=True)
             return jsonify({"error": "Email and password are required."}), 400
 
         row = get_db().execute(
@@ -662,10 +833,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         ).fetchone()
 
         if row is None or not check_password_hash(row["password_hash"], password):
+            _rate_limit_check(login_bucket, limit=15, window_sec=300, record=True)
             return jsonify({"error": "Invalid email or password."}), 401
         if row["deleted_at"] is not None or not row["is_active"]:
+            _rate_limit_check(login_bucket, limit=15, window_sec=300, record=True)
             return jsonify({"error": "This account is inactive. Contact your administrator."}), 403
 
+        _rate_limit_reset(login_bucket)
         csrf_token = secrets.token_urlsafe(32)
         session.clear()
         session.permanent = True
@@ -678,7 +852,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def auth_logout() -> Response:
         session.clear()
         new_csrf = get_csrf_token()
-        return jsonify({"ok": True, "csrf_token": new_csrf})
+        resp = jsonify({"ok": True, "csrf_token": new_csrf})
+        if request.is_secure or is_vercel or is_prod:
+            resp.headers["Clear-Site-Data"] = '"cookies", "storage", "cache"'
+        return resp
 
     # ---------- Public Tracking API (No PII) ----------
 
@@ -690,6 +867,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.get("/api/public/track/<awb>")
     def public_track(awb: str) -> tuple[Response, int]:
+        track_bucket = f"track:{_client_ip()}"
+        allowed, retry_after = _rate_limit_check(track_bucket, limit=60, window_sec=60, record=True)
+        if not allowed:
+            resp = jsonify({"error": "Too many tracking lookups. Please wait a moment and try again."})
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp, 429
+
         cleaned_awb = clean_str(awb).upper()
         if not cleaned_awb or len(cleaned_awb) > 40:
             return jsonify({"error": "Please enter a valid AWB number."}), 400

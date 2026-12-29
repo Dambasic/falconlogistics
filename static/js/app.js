@@ -906,8 +906,25 @@ document.addEventListener("DOMContentLoaded", () => {
   const scanPhotoInput = document.getElementById("scan-photo-input");
 
   let zxingReaderCache = null;
+  let zxingLoadPromise = null;
   let scanCanvas = null;
   let scanTorchOn = false;
+
+  function ensureZxingLoaded() {
+    if (window.ZXing && window.ZXing.MultiFormatReader) {
+      return Promise.resolve(true);
+    }
+    if (zxingLoadPromise) return zxingLoadPromise;
+    zxingLoadPromise = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "/static/js/vendor/zxing.min.js?v=16";
+      s.async = true;
+      s.onload = () => resolve(Boolean(window.ZXing && window.ZXing.MultiFormatReader));
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+    return zxingLoadPromise;
+  }
 
   function getZxingReader() {
     if (zxingReaderCache) return zxingReaderCache;
@@ -1271,6 +1288,7 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
         if (!decoded) {
+          await ensureZxingLoaded();
           decoded = decodeCanvasWithZxing(scanCanvas);
         }
         // Retry 90deg rotated if vertical barcode photo
@@ -1316,6 +1334,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const nativeDetector = await buildNativeDetector();
+    if (!nativeDetector) {
+      await ensureZxingLoaded();
+    }
     const hasZxing = Boolean(getZxingReader());
     if (!nativeDetector && !hasZxing) {
       scanFeedback.className = "alert alert-warning";

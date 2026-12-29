@@ -5,7 +5,7 @@
   --falcon-purple-dark: #282261;
   --falcon-purple-tint: #efeff9;
   --falcon-coral: #fb9662;
-  --falcon-coral-deep: #d65e22;
+  --falcon-coral-deep: #b34510;
   --falcon-coral-tint: #fff3ec;
 
   --bg-page: #fdfcfb;
@@ -1237,7 +1237,7 @@ textarea:user-invalid,
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--falcon-coral);
+  color: #ffd1b8;
 }
 
 .leader-name {
@@ -1457,10 +1457,14 @@ textarea:user-invalid,
 }
 
 .contact-panel p,
-.contact-panel a {
+.contact-panel a:not(.btn) {
   margin: 0;
   color: #e9e7ff;
   font-size: 0.96rem;
+}
+
+.contact-panel a.btn-coral {
+  color: var(--ink-primary);
 }
 
 .contact-cta-row {
@@ -1500,9 +1504,14 @@ textarea:user-invalid,
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--falcon-coral);
+  color: #ffd1b8;
   font-weight: 700;
   margin-block-end: 0.3rem;
+}
+
+.defer-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 640px;
 }
 
 .site-footer {

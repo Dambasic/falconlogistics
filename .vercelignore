@@ -15,3 +15,10 @@ node_modules/
 .DS_Store
 android-app/
 *.apk
+render.yaml
+Procfile
+neon.ts
+package.json
+package-lock.json
+README.md
+scripts/

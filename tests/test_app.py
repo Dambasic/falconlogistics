@@ -357,6 +357,9 @@ def test_vercel_entrypoint_and_serverless_showcase_boot(tmp_path, monkeypatch):
     db_file = tmp_path / "vercel_showcase.db"
     up_dir = tmp_path / "vercel_uploads" / "receipts"
     monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", "")
+    monkeypatch.setenv("POSTGRES_URL", "")
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
     monkeypatch.setenv("UPLOAD_DIR", str(up_dir))
     monkeypatch.setenv("SECRET_KEY", "test-vercel-secret-key")
@@ -466,3 +469,60 @@ def test_archive_and_permanent_delete_shipment(client):
             assert conn.execute("SELECT COUNT(*) FROM media_blobs WHERE stored_name = ?", (stored_name,)).fetchone()[0] == 0
         finally:
             conn.close()
+
+
+def test_seo_endpoints_headers_and_rate_limiting(client):
+    home = client.get("/")
+    assert home.status_code == 200
+    html = home.get_data(as_text=True)
+    assert '<link rel="canonical"' in html
+    assert 'application/ld+json' in html
+    assert 'CourierService' in html
+    assert home.headers["X-Content-Type-Options"] == "nosniff"
+    assert home.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "camera=()" in home.headers["Permissions-Policy"]
+    assert "object-src 'none'" in home.headers["Content-Security-Policy"]
+
+    app_page = client.get("/app")
+    assert app_page.status_code == 200
+    assert "noindex, nofollow" in app_page.headers.get("X-Robots-Tag", "")
+    assert "no-store" in app_page.headers.get("Cache-Control", "")
+    assert "camera=(self)" in app_page.headers.get("Permissions-Policy", "")
+
+    static_css = client.get("/static/css/public.min.css?v=24")
+    assert static_css.status_code == 200
+    assert "immutable" in static_css.headers.get("Cache-Control", "")
+
+    robots = client.get("/robots.txt")
+    assert robots.status_code == 200
+    robots_txt = robots.get_data(as_text=True)
+    assert "Disallow: /app" in robots_txt
+    assert "Sitemap:" in robots_txt
+
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200
+    sm_txt = sitemap.get_data(as_text=True)
+    assert "<urlset" in sm_txt
+    assert "/about</loc>" in sm_txt
+    assert "/track</loc>" in sm_txt
+
+    # Reject cross-site API calls via Fetch Metadata
+    cross_site = client.get("/api/public/track/FLC-SAMPLE-1001", headers={"Sec-Fetch-Site": "cross-site"})
+    assert cross_site.status_code == 403
+
+    # Enforce login brute-force rate limit (15 failed attempts -> 429 on 16th)
+    csrf = _get_csrf(client)
+    for _ in range(15):
+        r = client.post(
+            "/api/auth/login",
+            json={"email": "admin@falconlogistics.local", "password": "wrong-password"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert r.status_code == 401
+    blocked = client.post(
+        "/api/auth/login",
+        json={"email": "admin@falconlogistics.local", "password": "wrong-password"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers

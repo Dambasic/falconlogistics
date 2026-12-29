@@ -3,18 +3,59 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>About Us | {{ contact.workspace_name }} (Falcon Couriers)</title>
-  <meta name="description" content="About Falcon Couriers (Falcon Logistics): Managing Director Mr. Hanumant Uttekar, our 2007–2025 growth journey, and the leading brands we serve.">
-  <link rel="icon" type="image/png" href="/static/falcon-logo.png">
-  <link rel="stylesheet" href="/static/css/styles.css?v=23">
+  <title>About Us | {{ contact.workspace_name }} (Falcon Couriers) — Pune Logistics Partner</title>
+  <meta name="description" content="About Falcon Couriers (Falcon Logistics) in Pune: Managing Director Mr. Hanumant Uttekar, our 2007–2025 growth journey, Maharashtra &amp; pan-India commercial logistics solutions, and key enterprise clients.">
+  <meta name="robots" content="index, follow">
+  {% if seo.google_site_verification %}
+  <meta name="google-site-verification" content="{{ seo.google_site_verification }}">
+  {% endif %}
+  <link rel="canonical" href="{{ seo.canonical_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ contact.workspace_name }}">
+  <meta property="og:title" content="About {{ contact.workspace_name }} (Falcon Couriers) — Trusted Since 2007">
+  <meta property="og:description" content="30+ years of courier and freight leadership in Pune, Maharashtra, serving 100+ manufacturers and premier institutions across India.">
+  <meta property="og:url" content="{{ seo.canonical_url }}">
+  <meta property="og:image" content="{{ seo.og_image }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="About {{ contact.workspace_name }} (Falcon Couriers)">
+  <meta name="twitter:description" content="Meet the leadership and 2007–2025 growth story behind Falcon Logistics in Pune, India.">
+  <meta name="twitter:image" content="{{ seo.og_image }}">
+  <link rel="icon" type="image/png" href="/static/falcon-logo-sm.png">
+  <link rel="preload" as="image" href="/static/images/about-hub.avif?v=16" imagesrcset="/static/images/about-hub-640.avif?v=16 640w, /static/images/about-hub.avif?v=16 960w" imagesizes="(max-width: 960px) 100vw, 48vw" fetchpriority="high" type="image/avif">
+  <link rel="stylesheet" href="/static/css/public.min.css?v=24">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "AboutPage",
+        "@id": "{{ seo.canonical_url }}",
+        "url": "{{ seo.canonical_url }}",
+        "name": "About {{ contact.workspace_name }} (Falcon Couriers)",
+        "isPartOf": { "@id": "{{ seo.site_url }}/#website" }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "{{ seo.site_url }}/" },
+          { "@type": "ListItem", "position": 2, "name": "About Us", "item": "{{ seo.canonical_url }}" }
+        ]
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
   <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
 
   <header class="site-header">
     <div class="container header-inner">
-      <a class="brand-link" href="/" aria-label="{{ contact.workspace_name }} Home">
-        <img src="/static/falcon-logo.png" alt="Falcon Couriers logo" class="brand-logo" width="60" height="46">
+      <a class="brand-link" href="/">
+        <picture>
+          <source srcset="/static/falcon-logo-sm.avif?v=2" type="image/avif">
+          <source srcset="/static/falcon-logo-sm.webp?v=2" type="image/webp">
+          <img src="/static/falcon-logo-sm.png?v=2" alt="" class="brand-logo" width="60" height="46" decoding="async">
+        </picture>
         <span>
           {{ contact.workspace_name }}
           <span class="brand-text-sub">Falcon Couriers</span>
@@ -78,13 +119,14 @@
         <div class="hero-media-col hero-enter hero-enter-delay">
           <div class="hero-image-card">
             <picture>
-              <source srcset="/static/images/about-hub.webp?v=12" type="image/webp">
+              <source srcset="/static/images/about-hub-640.avif?v=16 640w, /static/images/about-hub.avif?v=16 960w" sizes="(max-width: 960px) 100vw, 48vw" type="image/avif">
+              <source srcset="/static/images/about-hub-640.webp?v=16 640w, /static/images/about-hub.webp?v=12 960w" sizes="(max-width: 960px) 100vw, 48vw" type="image/webp">
               <img
                 src="/static/images/about-hub.jpg?v=12"
                 alt="Automated parcel sorting hub interior with organized dispatch conveyors"
                 class="hero-main-img"
                 width="960"
-                height="600"
+                height="536"
                 fetchpriority="high"
                 decoding="async"
               >
@@ -368,7 +410,7 @@
     </section>
 
     <!-- Key Customers -->
-    <section class="section section-surface" id="customers" aria-labelledby="about-customers-title">
+    <section class="section section-surface defer-section" id="customers" aria-labelledby="about-customers-title">
       <div class="container">
         <div class="section-header-split" data-reveal>
           <div>
@@ -383,92 +425,107 @@
         <ul class="clients-logo-grid" data-reveal aria-label="Key corporate and institutional clients of Falcon Couriers">
           <li class="client-logo-card" title="Atlas Copco">
             <picture>
+              <source srcset="/static/images/clients/atlas-copco.avif" type="image/avif">
               <source srcset="/static/images/clients/atlas-copco.webp" type="image/webp">
-              <img src="/static/images/clients/atlas-copco.png" alt="Atlas Copco" loading="lazy" decoding="async">
+              <img src="/static/images/clients/atlas-copco.png" alt="Atlas Copco" width="418" height="213" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="D Y Patil University">
             <picture>
+              <source srcset="/static/images/clients/dy-patil.avif" type="image/avif">
               <source srcset="/static/images/clients/dy-patil.webp" type="image/webp">
-              <img src="/static/images/clients/dy-patil.png" alt="D Y Patil University" loading="lazy" decoding="async">
+              <img src="/static/images/clients/dy-patil.png" alt="D Y Patil University" width="219" height="220" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Brose — Excellence in Mechatronics">
             <picture>
+              <source srcset="/static/images/clients/brose.avif" type="image/avif">
               <source srcset="/static/images/clients/brose.webp" type="image/webp">
-              <img src="/static/images/clients/brose.png" alt="Brose" loading="lazy" decoding="async">
+              <img src="/static/images/clients/brose.png" alt="Brose" width="420" height="157" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Binex">
             <picture>
+              <source srcset="/static/images/clients/binex.avif" type="image/avif">
               <source srcset="/static/images/clients/binex.webp" type="image/webp">
-              <img src="/static/images/clients/binex.png" alt="Binex" loading="lazy" decoding="async">
+              <img src="/static/images/clients/binex.png" alt="Binex" width="420" height="173" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Biltz">
             <picture>
+              <source srcset="/static/images/clients/biltz.avif" type="image/avif">
               <source srcset="/static/images/clients/biltz.webp" type="image/webp">
-              <img src="/static/images/clients/biltz.png" alt="Biltz" loading="lazy" decoding="async">
+              <img src="/static/images/clients/biltz.png" alt="Biltz" width="420" height="181" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="FORVIA faurecia">
             <picture>
+              <source srcset="/static/images/clients/forvia-faurecia.avif" type="image/avif">
               <source srcset="/static/images/clients/forvia-faurecia.webp" type="image/webp">
-              <img src="/static/images/clients/forvia-faurecia.png" alt="FORVIA faurecia" loading="lazy" decoding="async">
+              <img src="/static/images/clients/forvia-faurecia.png" alt="FORVIA faurecia" width="420" height="139" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Chicago Pneumatic">
             <picture>
+              <source srcset="/static/images/clients/chicago-pneumatic.avif" type="image/avif">
               <source srcset="/static/images/clients/chicago-pneumatic.webp" type="image/webp">
-              <img src="/static/images/clients/chicago-pneumatic.png" alt="Chicago Pneumatic" loading="lazy" decoding="async">
+              <img src="/static/images/clients/chicago-pneumatic.png" alt="Chicago Pneumatic" width="420" height="129" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Eureka Engineering Enterprises">
             <picture>
+              <source srcset="/static/images/clients/eureka.avif" type="image/avif">
               <source srcset="/static/images/clients/eureka.webp" type="image/webp">
-              <img src="/static/images/clients/eureka.png" alt="Eureka Engineering Enterprises" loading="lazy" decoding="async">
+              <img src="/static/images/clients/eureka.png" alt="Eureka Engineering Enterprises" width="420" height="99" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Avcon Controls Pvt. Ltd.">
             <picture>
+              <source srcset="/static/images/clients/avcon.avif" type="image/avif">
               <source srcset="/static/images/clients/avcon.webp" type="image/webp">
-              <img src="/static/images/clients/avcon.png" alt="Avcon Controls Pvt. Ltd." loading="lazy" decoding="async">
+              <img src="/static/images/clients/avcon.png" alt="Avcon Controls Pvt. Ltd." width="420" height="202" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Manas Microsystems Private Limited">
             <picture>
+              <source srcset="/static/images/clients/manas.avif" type="image/avif">
               <source srcset="/static/images/clients/manas.webp" type="image/webp">
-              <img src="/static/images/clients/manas.png" alt="Manas Microsystems Pvt. Ltd." loading="lazy" decoding="async">
+              <img src="/static/images/clients/manas.png" alt="Manas Microsystems Pvt. Ltd." width="211" height="220" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="BFW (Bharat Fritz Werner)">
             <picture>
+              <source srcset="/static/images/clients/bfw.avif" type="image/avif">
               <source srcset="/static/images/clients/bfw.webp" type="image/webp">
-              <img src="/static/images/clients/bfw.png" alt="BFW (Bharat Fritz Werner)" loading="lazy" decoding="async">
+              <img src="/static/images/clients/bfw.png" alt="BFW (Bharat Fritz Werner)" width="420" height="213" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="Timken">
             <picture>
+              <source srcset="/static/images/clients/timken.avif" type="image/avif">
               <source srcset="/static/images/clients/timken.webp" type="image/webp">
-              <img src="/static/images/clients/timken.png" alt="Timken" loading="lazy" decoding="async">
+              <img src="/static/images/clients/timken.png" alt="Timken" width="420" height="102" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="GGB">
             <picture>
+              <source srcset="/static/images/clients/ggb.avif" type="image/avif">
               <source srcset="/static/images/clients/ggb.webp" type="image/webp">
-              <img src="/static/images/clients/ggb.png" alt="GGB" loading="lazy" decoding="async">
+              <img src="/static/images/clients/ggb.png" alt="GGB" width="420" height="109" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="V. R. Coatings Pvt. Ltd.">
             <picture>
+              <source srcset="/static/images/clients/vr-coatings.avif" type="image/avif">
               <source srcset="/static/images/clients/vr-coatings.webp" type="image/webp">
-              <img src="/static/images/clients/vr-coatings.png" alt="V. R. Coatings Pvt. Ltd." loading="lazy" decoding="async">
+              <img src="/static/images/clients/vr-coatings.png" alt="V. R. Coatings Pvt. Ltd." width="420" height="118" loading="lazy" decoding="async">
             </picture>
           </li>
           <li class="client-logo-card" title="NEA (Neuman &amp; Esser)">
             <picture>
+              <source srcset="/static/images/clients/nea.avif" type="image/avif">
               <source srcset="/static/images/clients/nea.webp" type="image/webp">
-              <img src="/static/images/clients/nea.png" alt="NEA (Neuman &amp; Esser)" loading="lazy" decoding="async">
+              <img src="/static/images/clients/nea.png" alt="NEA (Neuman &amp; Esser)" width="298" height="220" loading="lazy" decoding="async">
             </picture>
           </li>
         </ul>
@@ -476,7 +533,7 @@
     </section>
 
     <!-- Deep-Purple Contact Us CTA -->
-    <section class="section" id="contact">
+    <section class="section defer-section" id="contact">
       <div class="container">
         <div class="contact-panel contact-panel-rich" data-reveal>
           <div class="contact-intro">
@@ -524,7 +581,11 @@
     <div class="container footer-grid">
       <div>
         <div class="footer-brand-row">
-          <img src="/static/falcon-logo.png" alt="" class="footer-logo" width="44" height="34">
+          <picture>
+            <source srcset="/static/falcon-logo-sm.avif?v=2" type="image/avif">
+            <source srcset="/static/falcon-logo-sm.webp?v=2" type="image/webp">
+            <img src="/static/falcon-logo-sm.png?v=2" alt="" class="footer-logo" width="44" height="34" loading="lazy" decoding="async">
+          </picture>
           <div>
             <strong>{{ contact.workspace_name }} &middot; Falcon Couriers</strong>
             <p class="footer-sub">Moving Every Shipment. Delivering Every Promise.</p>
@@ -542,6 +603,6 @@
     </div>
   </footer>
 
-  <script src="/static/js/public.js?v=17" defer></script>
+  <script src="/static/js/public.min.js?v=18" defer></script>
 </body>
 </html>
