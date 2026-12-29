@@ -220,7 +220,8 @@
       ? boxDims
           .map((b, i) => {
             const parts = [b.length, b.width, b.height].map((v) => formatNumberClean(v) || "—");
-            return `B${i + 1}: ${parts.join("×")}`;
+            const cnt = b.box_count && Number(b.box_count) > 1 ? ` ×${Number(b.box_count)}` : "";
+            return `B${i + 1}: ${parts.join("×")}${cnt}`;
           })
           .join(", ") + " cm"
       : s.length && s.width && s.height

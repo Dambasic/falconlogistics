@@ -197,6 +197,184 @@ def canonicalize_choice(raw: Any, aliases: dict[str, str], allowed: tuple[str, .
     return None
 
 
+def validate_invoices_list(
+    raw_invoices: Any,
+    *,
+    require_non_empty: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, str], float]:
+    """Validate structured invoice items with amounts and multiple E-Way bill numbers."""
+    errors: dict[str, str] = {}
+    parsed: list[dict[str, Any]] = []
+    seen_numbers: set[str] = set()
+
+    items: Any = raw_invoices
+    if isinstance(raw_invoices, str):
+        try:
+            items = json.loads(raw_invoices)
+        except ValueError:
+            errors["invoices"] = "Invoices payload must be valid JSON."
+            return parsed, errors, 0.0
+
+    if not isinstance(items, list):
+        errors["invoices"] = "Invoices must be a list."
+        return parsed, errors, 0.0
+
+    if require_non_empty and len(items) == 0:
+        errors["invoices"] = "At least one invoice is required."
+        return parsed, errors, 0.0
+
+    total_amount = 0.0
+    for idx, entry in enumerate(items[:100]):
+        if not isinstance(entry, dict):
+            errors[f"invoice_{idx}_number"] = f"Invoice #{idx + 1} format is invalid."
+            continue
+
+        inv_no = clean_str(entry.get("invoice_number") if "invoice_number" in entry else entry.get("invoice_no"))[:64]
+        if not inv_no:
+            errors[f"invoice_{idx}_number"] = f"Invoice #{idx + 1} number cannot be empty."
+        else:
+            norm_no = inv_no.lower()
+            if norm_no in seen_numbers:
+                errors[f"invoice_{idx}_number"] = f"Duplicate invoice number '{inv_no}' in this shipment."
+            seen_numbers.add(norm_no)
+
+        raw_amt = entry.get("invoice_amount") if "invoice_amount" in entry else entry.get("amount")
+        inv_amt: float | None = None
+        if raw_amt is None or clean_str(raw_amt) == "":
+            errors[f"invoice_{idx}_amount"] = f"Enter Invoice #{idx + 1} amount (0 or higher)."
+        else:
+            try:
+                inv_amt = parse_float(raw_amt)
+                if inv_amt is None or inv_amt < 0 or inv_amt > 1000000000:
+                    errors[f"invoice_{idx}_amount"] = f"Invoice #{idx + 1} amount cannot be negative."
+                else:
+                    inv_amt = round(inv_amt, 2)
+            except ValueError:
+                errors[f"invoice_{idx}_amount"] = f"Invoice #{idx + 1} amount must be a valid number."
+
+        raw_ewbs = entry.get("eway_bills") if "eway_bills" in entry else entry.get("eway_bill_no")
+        ewb_list: list[str] = []
+        if isinstance(raw_ewbs, list):
+            ewb_candidates = [clean_str(x) for x in raw_ewbs]
+        elif isinstance(raw_ewbs, str):
+            ewb_candidates = [clean_str(x) for x in re.split(r"[,;\n]+", raw_ewbs)]
+        else:
+            ewb_candidates = []
+
+        seen_ewb: set[str] = set()
+        for ewb_idx, candidate in enumerate(ewb_candidates[:25]):
+            if not candidate:
+                continue
+            if len(candidate) > 64 or not re.match(r"^[A-Za-z0-9\-_/ ]{2,64}$", candidate):
+                errors[f"invoice_{idx}_eway_{ewb_idx}"] = (
+                    f"Invoice #{idx + 1} E-Way Bill '{candidate}' must be 2–64 alphanumeric characters."
+                )
+            else:
+                upper_ewb = candidate.upper()
+                if upper_ewb not in seen_ewb:
+                    seen_ewb.add(upper_ewb)
+                    ewb_list.append(upper_ewb)
+
+        amt_clean = round(inv_amt, 2) if inv_amt is not None and inv_amt >= 0 else 0.0
+        total_amount += amt_clean
+        parsed.append(
+            {
+                "position": idx + 1,
+                "invoice_number": inv_no,
+                "invoice_amount": amt_clean,
+                "eway_bills": ewb_list,
+            }
+        )
+
+    if errors and "invoices" not in errors:
+        errors["invoices"] = "Please fix the highlighted invoice fields."
+    return parsed, errors, round(total_amount, 2)
+
+
+def validate_parcels_list(raw_parcels: Any) -> tuple[list[dict[str, Any]], dict[str, str], int, float]:
+    """
+    Validate dynamic parcel dimension entries.
+    Note: Weight entered per parcel entry represents the weight of ONE BOX.
+    Total shipment weight = sum(weight_per_box * box_count).
+    """
+    errors: dict[str, str] = {}
+    parsed: list[dict[str, Any]] = []
+
+    items: Any = raw_parcels
+    if isinstance(raw_parcels, str):
+        try:
+            items = json.loads(raw_parcels)
+        except ValueError:
+            errors["parcels"] = "Parcel dimensions payload must be valid JSON."
+            return parsed, errors, 0, 0.0
+
+    if not isinstance(items, list) or len(items) == 0:
+        errors["parcels"] = "At least one parcel dimension entry is required."
+        return parsed, errors, 0, 0.0
+
+    total_boxes = 0
+    total_weight = 0.0
+
+    for idx, entry in enumerate(items[:100]):
+        if not isinstance(entry, dict):
+            errors[f"parcel_{idx}_length"] = f"Parcel #{idx + 1} format is invalid."
+            continue
+
+        dims: dict[str, float] = {}
+        for dim_key, label in (("length", "Length"), ("width", "Width"), ("height", "Height")):
+            try:
+                val = parse_float(entry.get(dim_key))
+                if val is None or val <= 0 or val > 10000:
+                    errors[f"parcel_{idx}_{dim_key}"] = f"Parcel #{idx + 1} {label} must be greater than 0."
+                    dims[dim_key] = 0.0
+                else:
+                    dims[dim_key] = round(val, 2)
+            except ValueError:
+                errors[f"parcel_{idx}_{dim_key}"] = f"Parcel #{idx + 1} {label} must be a valid number."
+                dims[dim_key] = 0.0
+
+        raw_wt = entry.get("weight_per_box") if "weight_per_box" in entry else entry.get("weight")
+        wt_per_box = 0.0
+        try:
+            w_val = parse_float(raw_wt)
+            if w_val is None or w_val <= 0 or w_val > 50000:
+                errors[f"parcel_{idx}_weight"] = f"Parcel #{idx + 1} weight per box must be greater than 0."
+            else:
+                wt_per_box = round(w_val, 3)
+        except ValueError:
+            errors[f"parcel_{idx}_weight"] = f"Parcel #{idx + 1} weight per box must be a valid number."
+
+        raw_boxes = entry.get("box_count") if "box_count" in entry else entry.get("boxes")
+        box_count = 0
+        try:
+            b_val = parse_int(raw_boxes)
+            if b_val is None or b_val < 1 or b_val > 100000:
+                errors[f"parcel_{idx}_boxes"] = f"Parcel #{idx + 1} boxes must be a positive whole number."
+            else:
+                box_count = b_val
+        except ValueError:
+            errors[f"parcel_{idx}_boxes"] = f"Parcel #{idx + 1} boxes must be a whole number."
+
+        row_total_wt = round(wt_per_box * box_count, 3) if (wt_per_box > 0 and box_count >= 1) else 0.0
+        total_boxes += box_count
+        total_weight += row_total_wt
+        parsed.append(
+            {
+                "position": idx + 1,
+                "length": dims["length"],
+                "width": dims["width"],
+                "height": dims["height"],
+                "weight_per_box": wt_per_box,
+                "box_count": box_count,
+                "total_weight": row_total_wt,
+            }
+        )
+
+    if errors and "parcels" not in errors:
+        errors["parcels"] = "Please fix the highlighted parcel dimension fields."
+    return parsed, errors, total_boxes, round(total_weight, 3)
+
+
 def validate_shipment_payload(
     payload: dict[str, Any],
     *,
@@ -376,96 +554,140 @@ def validate_shipment_payload(
     data["invoice_no"] = clean_str(payload.get("invoice_no"))
     data["eway_bill_no"] = clean_str(payload.get("eway_bill_no"))
     data["tracking_number"] = clean_str(payload.get("tracking_number")).upper()[:64]
+    data["customer_reference"] = clean_str(payload.get("customer_reference"))[:80]
     data["internal_note"] = clean_str(payload.get("internal_note"))
 
-    try:
-        pieces = parse_int(payload.get("pieces"))
-        if pieces is None:
-            pieces = 1
-        if pieces < 1 or pieces > 100000:
-            errors["pieces"] = "Pieces must be between 1 and 100,000."
-        data["pieces"] = pieces
-    except ValueError:
-        errors["pieces"] = "Pieces must be a whole number."
-        data["pieces"] = 1
-
-    try:
-        weight = parse_float(payload.get("actual_weight"))
-        if weight is None:
-            errors["actual_weight"] = "Actual weight (kg) is required."
-            data["actual_weight"] = 0.0
-        elif weight <= 0 or weight > 50000:
-            errors["actual_weight"] = "Actual weight must be greater than 0 and up to 50,000 kg."
-            data["actual_weight"] = weight
+    raw_parcels = payload.get("parcels")
+    has_structured_parcels = "parcels" in payload and raw_parcels not in (None, "")
+    if has_structured_parcels:
+        parsed_parcels, parcel_errors, calc_boxes, calc_weight = validate_parcels_list(raw_parcels)
+        errors.update(parcel_errors)
+        data["parcels"] = parsed_parcels
+        data["pieces"] = calc_boxes if calc_boxes >= 1 else 1
+        data["actual_weight"] = calc_weight
+        if parsed_parcels:
+            data["length"] = parsed_parcels[0]["length"]
+            data["width"] = parsed_parcels[0]["width"]
+            data["height"] = parsed_parcels[0]["height"]
+            data["box_dimensions"] = json.dumps(
+                [
+                    {
+                        "length": p["length"],
+                        "width": p["width"],
+                        "height": p["height"],
+                        "weight_per_box": p["weight_per_box"],
+                        "box_count": p["box_count"],
+                    }
+                    for p in parsed_parcels
+                ]
+            )
         else:
-            data["actual_weight"] = round(weight, 3)
-    except ValueError:
-        errors["actual_weight"] = "Actual weight must be a valid number."
-        data["actual_weight"] = 0.0
-
-    for dim_key, label in (("length", "Length"), ("width", "Width"), ("height", "Height")):
+            data["length"] = None
+            data["width"] = None
+            data["height"] = None
+            data["box_dimensions"] = "[]"
+    else:
+        data["parcels"] = None
         try:
-            v = parse_float(payload.get(dim_key))
-            if v is not None and (v < 0 or v > 10000):
-                errors[dim_key] = f"{label} must be between 0 and 10,000 cm."
-            data[dim_key] = round(v, 2) if v is not None else None
+            pieces = parse_int(payload.get("pieces"))
+            if pieces is None:
+                pieces = 1
+            if pieces < 1 or pieces > 100000:
+                errors["pieces"] = "Pieces must be between 1 and 100,000."
+            data["pieces"] = pieces
         except ValueError:
-            errors[dim_key] = f"{label} must be a valid number."
-            data[dim_key] = None
+            errors["pieces"] = "Pieces must be a whole number."
+            data["pieces"] = 1
 
-    raw_boxes = payload.get("box_dimensions")
-    parsed_boxes: list[dict[str, float | None]] = []
-    if raw_boxes not in (None, "", []):
-        box_list: Any = raw_boxes
-        if isinstance(raw_boxes, str):
+        try:
+            weight = parse_float(payload.get("actual_weight"))
+            if weight is None:
+                errors["actual_weight"] = "Actual weight (kg) is required."
+                data["actual_weight"] = 0.0
+            elif weight <= 0 or weight > 50000:
+                errors["actual_weight"] = "Actual weight must be greater than 0 and up to 50,000 kg."
+                data["actual_weight"] = weight
+            else:
+                data["actual_weight"] = round(weight, 3)
+        except ValueError:
+            errors["actual_weight"] = "Actual weight must be a valid number."
+            data["actual_weight"] = 0.0
+
+        for dim_key, label in (("length", "Length"), ("width", "Width"), ("height", "Height")):
             try:
-                box_list = json.loads(raw_boxes)
+                v = parse_float(payload.get(dim_key))
+                if v is not None and (v < 0 or v > 10000):
+                    errors[dim_key] = f"{label} must be between 0 and 10,000 cm."
+                data[dim_key] = round(v, 2) if v is not None else None
             except ValueError:
-                errors["box_dimensions"] = "Box dimensions must be valid JSON."
-                box_list = []
-        if isinstance(box_list, list):
-            for idx, entry in enumerate(box_list[:200], start=1):
-                if not isinstance(entry, dict):
-                    continue
+                errors[dim_key] = f"{label} must be a valid number."
+                data[dim_key] = None
+
+        raw_boxes = payload.get("box_dimensions")
+        parsed_boxes: list[dict[str, float | None]] = []
+        if raw_boxes not in (None, "", []):
+            box_list: Any = raw_boxes
+            if isinstance(raw_boxes, str):
                 try:
-                    bl = parse_float(entry.get("length"))
-                    bw = parse_float(entry.get("width"))
-                    bh = parse_float(entry.get("height"))
+                    box_list = json.loads(raw_boxes)
                 except ValueError:
-                    errors["box_dimensions"] = f"Box {idx} dimensions must be valid numbers."
-                    break
-                for val in (bl, bw, bh):
-                    if val is not None and (val < 0 or val > 10000):
-                        errors["box_dimensions"] = f"Box {idx} dimensions must be between 0 and 10,000 cm."
+                    errors["box_dimensions"] = "Box dimensions must be valid JSON."
+                    box_list = []
+            if isinstance(box_list, list):
+                for idx, entry in enumerate(box_list[:200], start=1):
+                    if not isinstance(entry, dict):
+                        continue
+                    try:
+                        bl = parse_float(entry.get("length"))
+                        bw = parse_float(entry.get("width"))
+                        bh = parse_float(entry.get("height"))
+                    except ValueError:
+                        errors["box_dimensions"] = f"Box {idx} dimensions must be valid numbers."
                         break
-                if any(v is not None for v in (bl, bw, bh)):
-                    parsed_boxes.append(
-                        {
-                            "length": round(bl, 2) if bl is not None else None,
-                            "width": round(bw, 2) if bw is not None else None,
-                            "height": round(bh, 2) if bh is not None else None,
-                        }
-                    )
-        if parsed_boxes:
-            if data["length"] is None and parsed_boxes[0]["length"] is not None:
-                data["length"] = parsed_boxes[0]["length"]
-            if data["width"] is None and parsed_boxes[0]["width"] is not None:
-                data["width"] = parsed_boxes[0]["width"]
-            if data["height"] is None and parsed_boxes[0]["height"] is not None:
-                data["height"] = parsed_boxes[0]["height"]
-    elif any(data[k] is not None for k in ("length", "width", "height")):
-        parsed_boxes.append({"length": data["length"], "width": data["width"], "height": data["height"]})
+                    for val in (bl, bw, bh):
+                        if val is not None and (val < 0 or val > 10000):
+                            errors["box_dimensions"] = f"Box {idx} dimensions must be between 0 and 10,000 cm."
+                            break
+                    if any(v is not None for v in (bl, bw, bh)):
+                        parsed_boxes.append(
+                            {
+                                "length": round(bl, 2) if bl is not None else None,
+                                "width": round(bw, 2) if bw is not None else None,
+                                "height": round(bh, 2) if bh is not None else None,
+                            }
+                        )
+            if parsed_boxes:
+                if data["length"] is None and parsed_boxes[0]["length"] is not None:
+                    data["length"] = parsed_boxes[0]["length"]
+                if data["width"] is None and parsed_boxes[0]["width"] is not None:
+                    data["width"] = parsed_boxes[0]["width"]
+                if data["height"] is None and parsed_boxes[0]["height"] is not None:
+                    data["height"] = parsed_boxes[0]["height"]
+        elif any(data[k] is not None for k in ("length", "width", "height")):
+            parsed_boxes.append({"length": data["length"], "width": data["width"], "height": data["height"]})
 
-    data["box_dimensions"] = json.dumps(parsed_boxes)
+        data["box_dimensions"] = json.dumps(parsed_boxes)
 
-    try:
-        inv_val = parse_float(payload.get("invoice_val"))
-        if inv_val is not None and inv_val < 0:
-            errors["invoice_val"] = "Invoice value cannot be negative."
-        data["invoice_val"] = round(inv_val, 2) if inv_val is not None else None
-    except ValueError:
-        errors["invoice_val"] = "Invoice value must be a valid number."
-        data["invoice_val"] = None
+    raw_invoices = payload.get("invoices")
+    has_structured_invoices = "invoices" in payload and raw_invoices not in (None, "")
+    if has_structured_invoices:
+        parsed_invoices, inv_errors, total_inv_val = validate_invoices_list(raw_invoices, require_non_empty=True)
+        errors.update(inv_errors)
+        data["invoices"] = parsed_invoices
+        data["invoice_val"] = total_inv_val
+        data["invoice_no"] = ", ".join(inv["invoice_number"] for inv in parsed_invoices)
+        all_ewbs = [ewb for inv in parsed_invoices for ewb in inv["eway_bills"]]
+        data["eway_bill_no"] = ", ".join(all_ewbs)
+    else:
+        data["invoices"] = None
+        try:
+            inv_val = parse_float(payload.get("invoice_val"))
+            if inv_val is not None and inv_val < 0:
+                errors["invoice_val"] = "Invoice value cannot be negative."
+            data["invoice_val"] = round(inv_val, 2) if inv_val is not None else None
+        except ValueError:
+            errors["invoice_val"] = "Invoice value must be a valid number."
+            data["invoice_val"] = None
 
     try:
         other_charges = parse_float(payload.get("other_charges"))

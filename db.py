@@ -83,7 +83,15 @@ COURIER_PARTNERS = (
     "FedEx",
 )
 
-_SERIAL_ID_TABLES = {"users", "pickup_addresses", "shipments", "shipment_status_events"}
+_SERIAL_ID_TABLES = {
+    "users",
+    "pickup_addresses",
+    "shipments",
+    "shipment_status_events",
+    "shipment_invoices",
+    "shipment_invoice_eway_bills",
+    "shipment_parcels",
+}
 _QMARK_OR_QUOTE_RE = re.compile(r"('(?:''|[^'])*'|\?)")
 
 
@@ -433,6 +441,7 @@ CREATE TABLE IF NOT EXISTS shipments (
     is_fuel_charge_applied INTEGER NOT NULL DEFAULT 0 CHECK (is_fuel_charge_applied IN (0, 1)),
     invoice_no TEXT NOT NULL DEFAULT '',
     eway_bill_no TEXT NOT NULL DEFAULT '',
+    customer_reference TEXT NOT NULL DEFAULT '',
 
     rate REAL NULL,
     is_cod INTEGER NOT NULL DEFAULT 0 CHECK (is_cod IN (0, 1)),
@@ -472,6 +481,45 @@ CREATE TABLE IF NOT EXISTS shipment_status_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_status_events_shipment ON shipment_status_events(shipment_id, event_at, id);
+
+CREATE TABLE IF NOT EXISTS shipment_invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shipment_id INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 1,
+    invoice_number TEXT NOT NULL COLLATE NOCASE,
+    invoice_amount REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (shipment_id, invoice_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_shipment_invoices_ship ON shipment_invoices(shipment_id, position, id);
+
+CREATE TABLE IF NOT EXISTS shipment_invoice_eway_bills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL REFERENCES shipment_invoices(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 1,
+    eway_bill_number TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_ewb_invoice ON shipment_invoice_eway_bills(invoice_id, position, id);
+
+CREATE TABLE IF NOT EXISTS shipment_parcels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shipment_id INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 1,
+    length REAL NOT NULL,
+    width REAL NOT NULL,
+    height REAL NOT NULL,
+    weight_per_box REAL NOT NULL,
+    box_count INTEGER NOT NULL DEFAULT 1,
+    total_weight REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_shipment_parcels_ship ON shipment_parcels(shipment_id, position, id);
 
 CREATE TABLE IF NOT EXISTS media_blobs (
     stored_name TEXT PRIMARY KEY,
@@ -593,6 +641,7 @@ POSTGRES_SCHEMA_STATEMENTS = (
         is_fuel_charge_applied INTEGER NOT NULL DEFAULT 0 CHECK (is_fuel_charge_applied IN (0, 1)),
         invoice_no TEXT NOT NULL DEFAULT '',
         eway_bill_no TEXT NOT NULL DEFAULT '',
+        customer_reference TEXT NOT NULL DEFAULT '',
 
         rate DOUBLE PRECISION NULL,
         is_cod INTEGER NOT NULL DEFAULT 0 CHECK (is_cod IN (0, 1)),
@@ -632,6 +681,45 @@ POSTGRES_SCHEMA_STATEMENTS = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_status_events_shipment ON shipment_status_events(shipment_id, event_at, id)",
+    """
+    CREATE TABLE IF NOT EXISTS shipment_invoices (
+        id SERIAL PRIMARY KEY,
+        shipment_id INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL DEFAULT 1,
+        invoice_number TEXT NOT NULL,
+        invoice_amount DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (shipment_id, invoice_number)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_shipment_invoices_ship ON shipment_invoices(shipment_id, position, id)",
+    """
+    CREATE TABLE IF NOT EXISTS shipment_invoice_eway_bills (
+        id SERIAL PRIMARY KEY,
+        invoice_id INTEGER NOT NULL REFERENCES shipment_invoices(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL DEFAULT 1,
+        eway_bill_number TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_invoice_ewb_invoice ON shipment_invoice_eway_bills(invoice_id, position, id)",
+    """
+    CREATE TABLE IF NOT EXISTS shipment_parcels (
+        id SERIAL PRIMARY KEY,
+        shipment_id INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL DEFAULT 1,
+        length DOUBLE PRECISION NOT NULL,
+        width DOUBLE PRECISION NOT NULL,
+        height DOUBLE PRECISION NOT NULL,
+        weight_per_box DOUBLE PRECISION NOT NULL,
+        box_count INTEGER NOT NULL DEFAULT 1,
+        total_weight DOUBLE PRECISION NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_shipment_parcels_ship ON shipment_parcels(shipment_id, position, id)",
     """
     CREATE TABLE IF NOT EXISTS media_blobs (
         stored_name TEXT PRIMARY KEY,
@@ -684,6 +772,7 @@ def init_db(db_path: str | Path | None = None) -> None:
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS box_dimensions TEXT NOT NULL DEFAULT '[]'")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS tracking_number TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS customer_reference TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check")
             conn.execute(
                 "ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('super_admin', 'admin', 'staff', 'operator', 'viewer'))"
@@ -699,6 +788,10 @@ def init_db(db_path: str | Path | None = None) -> None:
                 )
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?) ON CONFLICT (version) DO NOTHING",
+                (now,),
+            )
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?) ON CONFLICT (version) DO NOTHING",
                 (now,),
             )
             row = conn.execute("SELECT id, support_address, support_email FROM settings WHERE id = 1").fetchone()
@@ -736,6 +829,8 @@ def init_db(db_path: str | Path | None = None) -> None:
             conn.execute("ALTER TABLE shipments ADD COLUMN box_dimensions TEXT NOT NULL DEFAULT '[]'")
         if "tracking_number" not in shipment_cols:
             conn.execute("ALTER TABLE shipments ADD COLUMN tracking_number TEXT NOT NULL DEFAULT ''")
+        if "customer_reference" not in shipment_cols:
+            conn.execute("ALTER TABLE shipments ADD COLUMN customer_reference TEXT NOT NULL DEFAULT ''")
 
         users_ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()
         if users_ddl and "super_admin" not in (users_ddl["sql"] or ""):
@@ -778,6 +873,11 @@ def init_db(db_path: str | Path | None = None) -> None:
         if cur.fetchone() is None:
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)",
+                (now,),
+            )
+        if conn.execute("SELECT version FROM schema_migrations WHERE version = 2").fetchone() is None:
+            conn.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)",
                 (now,),
             )
         cur = conn.execute("SELECT id, support_address, support_email FROM settings WHERE id = 1")

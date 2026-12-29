@@ -70,10 +70,17 @@ from db import (
     utc_now_iso,
 )
 from excel_import import parse_and_preview_workbook
+from pdf_export import (
+    generate_invoice_pdf_bytes,
+    generate_invoices_zip_bytes,
+    sanitize_invoice_filename,
+    sanitize_zip_filename,
+)
 from seed import ensure_excel_templates, seed_demo_data
 from validation import (
     clean_str,
     detect_receipt_mime,
+    validate_invoices_list,
     validate_pickup_address_payload,
     validate_settings_payload,
     validate_shipment_payload,
@@ -456,7 +463,157 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "created_at": row["created_at"],
         }
 
-    def _serialize_shipment(row: sqlite3.Row) -> dict[str, Any]:
+    def _load_shipment_relations_map(
+        conn: Any,
+        shipment_ids: list[int],
+    ) -> dict[int, dict[str, list[dict[str, Any]]]]:
+        """Batch-load invoices, E-Way bills, and parcels for one or more shipments (zero N+1 queries)."""
+        out: dict[int, dict[str, list[dict[str, Any]]]] = {
+            sid: {"invoices": [], "parcels": []} for sid in shipment_ids
+        }
+        if not shipment_ids:
+            return out
+
+        placeholders = ", ".join("?" for _ in shipment_ids)
+        inv_rows = conn.execute(
+            f"""
+            SELECT id, shipment_id, position, invoice_number, invoice_amount
+            FROM shipment_invoices
+            WHERE shipment_id IN ({placeholders})
+            ORDER BY shipment_id ASC, position ASC, id ASC
+            """,
+            shipment_ids,
+        ).fetchall()
+
+        inv_map: dict[int, dict[str, Any]] = {}
+        inv_ids: list[int] = []
+        for ir in inv_rows:
+            inv_id = int(ir["id"])
+            sid = int(ir["shipment_id"])
+            item = {
+                "id": inv_id,
+                "position": ir["position"],
+                "invoice_number": ir["invoice_number"],
+                "invoice_amount": round(float(ir["invoice_amount"] or 0.0), 2),
+                "eway_bills": [],
+            }
+            inv_map[inv_id] = item
+            inv_ids.append(inv_id)
+            out[sid]["invoices"].append(item)
+
+        if inv_ids:
+            ewb_ph = ", ".join("?" for _ in inv_ids)
+            ewb_rows = conn.execute(
+                f"""
+                SELECT invoice_id, eway_bill_number
+                FROM shipment_invoice_eway_bills
+                WHERE invoice_id IN ({ewb_ph})
+                ORDER BY invoice_id ASC, position ASC, id ASC
+                """,
+                inv_ids,
+            ).fetchall()
+            for er in ewb_rows:
+                parent = inv_map.get(int(er["invoice_id"]))
+                if parent is not None:
+                    parent["eway_bills"].append(er["eway_bill_number"])
+
+        parcel_rows = conn.execute(
+            f"""
+            SELECT id, shipment_id, position, length, width, height, weight_per_box, box_count, total_weight
+            FROM shipment_parcels
+            WHERE shipment_id IN ({placeholders})
+            ORDER BY shipment_id ASC, position ASC, id ASC
+            """,
+            shipment_ids,
+        ).fetchall()
+        for pr in parcel_rows:
+            sid = int(pr["shipment_id"])
+            out[sid]["parcels"].append(
+                {
+                    "id": int(pr["id"]),
+                    "position": pr["position"],
+                    "length": round(float(pr["length"]), 2),
+                    "width": round(float(pr["width"]), 2),
+                    "height": round(float(pr["height"]), 2),
+                    "weight_per_box": round(float(pr["weight_per_box"]), 3),
+                    "box_count": int(pr["box_count"]),
+                    "total_weight": round(float(pr["total_weight"]), 3),
+                }
+            )
+        return out
+
+    def _save_shipment_relations(conn: Any, shipment_id: int, data: dict[str, Any], now: str) -> None:
+        """Persist relational invoices, E-Way bills, and parcel dimensions atomically inside a transaction."""
+        invoices = data.get("invoices")
+        if isinstance(invoices, list):
+            conn.execute("DELETE FROM shipment_invoices WHERE shipment_id = ?", (shipment_id,))
+            for pos, inv in enumerate(invoices, start=1):
+                cur_inv = conn.execute(
+                    """
+                    INSERT INTO shipment_invoices (shipment_id, position, invoice_number, invoice_amount, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (shipment_id, pos, inv["invoice_number"], inv["invoice_amount"], now, now),
+                )
+                inv_id = cur_inv.lastrowid
+                for e_pos, ewb in enumerate(inv.get("eway_bills") or [], start=1):
+                    conn.execute(
+                        """
+                        INSERT INTO shipment_invoice_eway_bills (invoice_id, position, eway_bill_number, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (inv_id, e_pos, ewb, now),
+                    )
+        elif data.get("invoice_no") or data.get("invoice_val") is not None or data.get("eway_bill_no"):
+            conn.execute("DELETE FROM shipment_invoices WHERE shipment_id = ?", (shipment_id,))
+            fallback_inv_no = clean_str(data.get("invoice_no")) or f"INV-{clean_str(data.get('awb'))}"
+            fallback_amt = round(float(data["invoice_val"]), 2) if data.get("invoice_val") is not None else 0.0
+            cur_inv = conn.execute(
+                """
+                INSERT INTO shipment_invoices (shipment_id, position, invoice_number, invoice_amount, created_at, updated_at)
+                VALUES (?, 1, ?, ?, ?, ?)
+                """,
+                (shipment_id, fallback_inv_no[:64], fallback_amt, now, now),
+            )
+            inv_id = cur_inv.lastrowid
+            if data.get("eway_bill_no"):
+                for e_pos, ewb in enumerate([clean_str(x) for x in str(data["eway_bill_no"]).split(",") if clean_str(x)], start=1):
+                    conn.execute(
+                        """
+                        INSERT INTO shipment_invoice_eway_bills (invoice_id, position, eway_bill_number, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (inv_id, e_pos, ewb[:64], now),
+                    )
+
+        parcels = data.get("parcels")
+        if isinstance(parcels, list):
+            conn.execute("DELETE FROM shipment_parcels WHERE shipment_id = ?", (shipment_id,))
+            for pos, p in enumerate(parcels, start=1):
+                conn.execute(
+                    """
+                    INSERT INTO shipment_parcels (
+                        shipment_id, position, length, width, height, weight_per_box, box_count, total_weight, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        shipment_id,
+                        pos,
+                        p["length"],
+                        p["width"],
+                        p["height"],
+                        p["weight_per_box"],
+                        p["box_count"],
+                        p["total_weight"],
+                        now,
+                        now,
+                    ),
+                )
+
+    def _serialize_shipment(
+        row: sqlite3.Row,
+        relations: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
         has_receipt = bool(row["receipt_stored_name"])
         mime = row["receipt_mime_type"] or ""
         keys = row.keys()
@@ -467,10 +624,67 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 box_dims = []
         except ValueError:
             box_dims = []
+
+        rel_invoices = list((relations or {}).get("invoices") or [])
+        rel_parcels = list((relations or {}).get("parcels") or [])
+
+        # Backward-compatible fallback for historical shipments created prior to relational child tables
+        if not rel_invoices and (row["invoice_no"] or row["invoice_val"] is not None or row["eway_bill_no"]):
+            ewbs = [clean_str(x) for x in str(row["eway_bill_no"] or "").split(",") if clean_str(x)]
+            rel_invoices = [
+                {
+                    "id": None,
+                    "position": 1,
+                    "invoice_number": clean_str(row["invoice_no"]),
+                    "invoice_amount": round(float(row["invoice_val"]), 2) if row["invoice_val"] is not None else 0.0,
+                    "eway_bills": ewbs,
+                }
+            ]
+
+        if not rel_parcels:
+            legacy_boxes = max(1, int(row["pieces"] or 1))
+            legacy_wt = float(row["actual_weight"] or 0.5)
+            per_box_wt = round(legacy_wt / legacy_boxes, 3) if legacy_boxes > 0 else legacy_wt
+            first_l = row["length"] if row["length"] and row["length"] > 0 else (
+                box_dims[0].get("length") if box_dims and box_dims[0].get("length") else None
+            )
+            first_w = row["width"] if row["width"] and row["width"] > 0 else (
+                box_dims[0].get("width") if box_dims and box_dims[0].get("width") else None
+            )
+            first_h = row["height"] if row["height"] and row["height"] > 0 else (
+                box_dims[0].get("height") if box_dims and box_dims[0].get("height") else None
+            )
+            if first_l and first_w and first_h:
+                rel_parcels = [
+                    {
+                        "id": None,
+                        "position": 1,
+                        "length": round(float(first_l), 2),
+                        "width": round(float(first_w), 2),
+                        "height": round(float(first_h), 2),
+                        "weight_per_box": per_box_wt,
+                        "box_count": legacy_boxes,
+                        "total_weight": round(legacy_wt, 3),
+                    }
+                ]
+
+        total_boxes = sum(int(p["box_count"]) for p in rel_parcels) if rel_parcels else int(row["pieces"] or 1)
+        total_weight = (
+            round(sum(float(p["total_weight"]) for p in rel_parcels), 3)
+            if rel_parcels
+            else round(float(row["actual_weight"] or 0.0), 3)
+        )
+        total_invoice_amount = (
+            round(sum(float(inv["invoice_amount"] or 0.0) for inv in rel_invoices), 2)
+            if rel_invoices
+            else (round(float(row["invoice_val"]), 2) if row["invoice_val"] is not None else 0.0)
+        )
+
         return {
             "id": row["id"],
             "awb": row["awb"],
             "tracking_number": row["tracking_number"] if "tracking_number" in keys and row["tracking_number"] else "",
+            "customer_reference": row["customer_reference"] if "customer_reference" in keys and row["customer_reference"] else "",
             "booking_date": row["booking_date"],
             "booking_type": row["booking_type"],
             "shipment_type": row["shipment_type"],
@@ -506,6 +720,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "width": row["width"],
             "height": row["height"],
             "box_dimensions": box_dims,
+            "parcels": rel_parcels,
+            "invoices": rel_invoices,
+            "total_boxes": total_boxes,
+            "total_weight": total_weight,
+            "total_invoice_amount": total_invoice_amount,
             "risk_cover_type": row["risk_cover_type"],
             "invoice_val": row["invoice_val"],
             "other_charges": row["other_charges"],
@@ -1198,6 +1417,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             ]
             cache.set_json("falcon:v1:shipments:couriers", couriers, ttl_seconds=300)
 
+        rel_map = _load_shipment_relations_map(conn, [int(r["id"]) for r in rows])
+
         total_pages = max(1, math.ceil(total / limit)) if limit > 0 else 1
         return jsonify(
             {
@@ -1208,7 +1429,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "total_pages": total_pages,
                 "has_prev": offset > 0,
                 "has_next": (offset + len(rows)) < total,
-                "shipments": [_serialize_shipment(r) for r in rows],
+                "shipments": [_serialize_shipment(r, rel_map.get(int(r["id"]))) for r in rows],
                 "couriers": couriers,
             }
         )
@@ -1301,7 +1522,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         ).fetchone()
         if row is None:
             return jsonify({"error": f"No active shipment found for AWB '{cleaned}'."}), 404
-        result = _serialize_shipment(row)
+        rel_map = _load_shipment_relations_map(conn, [int(row["id"])])
+        result = _serialize_shipment(row, rel_map.get(int(row["id"])))
         result["events"] = _shipment_events(conn, row)
         return jsonify(result), 200
 
@@ -1312,7 +1534,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         row = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
         if row is None:
             return jsonify({"error": "Shipment not found."}), 404
-        result = _serialize_shipment(row)
+        rel_map = _load_shipment_relations_map(conn, [int(row["id"])])
+        result = _serialize_shipment(row, rel_map.get(int(row["id"])))
         result["events"] = _shipment_events(conn, row)
         return jsonify(result), 200
 
@@ -1320,6 +1543,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @role_required("admin", "operator")
     def create_shipment() -> tuple[Response, int]:
         payload = _extract_payload()
+        booking_action = clean_str(payload.get("booking_action")).lower()
+        if booking_action == "save_and_book":
+            payload["status"] = "Booked"
         data, errors = validate_shipment_payload(payload, is_bulk=False)
 
         conn = get_db()
@@ -1362,7 +1588,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         receiver_city, receiver_state, receiver_country, receiver_pincode,
                         product_name, pieces, actual_weight, length, width, height, box_dimensions, tracking_number,
                         risk_cover_type, invoice_val, other_charges, is_fuel_charge_applied,
-                        invoice_no, eway_bill_no, rate, is_cod, cod_amount, internal_note,
+                        invoice_no, eway_bill_no, customer_reference, rate, is_cod, cod_amount, internal_note,
                         receipt_stored_name, receipt_original_name, receipt_mime_type, receipt_size, receipt_uploaded_at,
                         is_sample, created_by, created_at, updated_at
                     ) VALUES (
@@ -1375,7 +1601,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         0, ?, ?, ?
                     )
@@ -1390,12 +1616,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         data["receiver_city"], data["receiver_state"], data["receiver_country"], data["receiver_pincode"],
                         data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"], data["box_dimensions"], data["tracking_number"],
                         data["risk_cover_type"], data["invoice_val"], data["other_charges"], data["is_fuel_charge_applied"],
-                        data["invoice_no"], data["eway_bill_no"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
+                        data["invoice_no"], data["eway_bill_no"], data["customer_reference"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
                         stored_name, orig_name, mime_type, size_bytes, now if stored_name else None,
                         user["id"] if user else None, now, now,
                     ),
                 )
                 ship_id = cur.lastrowid
+                _save_shipment_relations(conn, int(ship_id), data, now)
                 conn.execute(
                     """
                     INSERT INTO shipment_status_events (shipment_id, status, location, note, event_at, created_by)
@@ -1405,7 +1632,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         ship_id,
                         data["status"],
                         f"{data['consignor_city']} ({data['branch']})" if data["consignor_city"] else data["branch"],
-                        "Shipment booking recorded",
+                        "Shipment booked & confirmed" if booking_action == "save_and_book" else "Shipment booking recorded",
                         now,
                         user["id"] if user else None,
                     ),
@@ -1417,7 +1644,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         created = conn.execute("SELECT * FROM shipments WHERE id = ?", (ship_id,)).fetchone()
         _invalidate_shipment_caches(created["awb"])
-        result = _serialize_shipment(created)
+        rel_map = _load_shipment_relations_map(conn, [int(ship_id)])
+        result = _serialize_shipment(created, rel_map.get(int(ship_id)))
         result["events"] = _shipment_events(conn, created)
         return jsonify(result), 201
 
@@ -1430,6 +1658,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return jsonify({"error": "Shipment not found."}), 404
 
         payload = _extract_payload()
+        booking_action = clean_str(payload.get("booking_action")).lower()
+        if booking_action == "save_and_book" and clean_str(payload.get("status")) in ("", "Booked"):
+            payload["status"] = "Booked"
         data, errors = validate_shipment_payload(payload, is_bulk=False)
 
         if data.get("awb") and conn.execute(
@@ -1492,7 +1723,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         receiver_city = ?, receiver_state = ?, receiver_country = ?, receiver_pincode = ?,
                         product_name = ?, pieces = ?, actual_weight = ?, length = ?, width = ?, height = ?, box_dimensions = ?, tracking_number = ?,
                         risk_cover_type = ?, invoice_val = ?, other_charges = ?, is_fuel_charge_applied = ?,
-                        invoice_no = ?, eway_bill_no = ?, rate = ?, is_cod = ?, cod_amount = ?, internal_note = ?,
+                        invoice_no = ?, eway_bill_no = ?, customer_reference = ?, rate = ?, is_cod = ?, cod_amount = ?, internal_note = ?,
                         receipt_stored_name = ?, receipt_original_name = ?, receipt_mime_type = ?, receipt_size = ?, receipt_uploaded_at = ?,
                         updated_at = ?
                     WHERE id = ?
@@ -1507,11 +1738,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         data["receiver_city"], data["receiver_state"], data["receiver_country"], data["receiver_pincode"],
                         data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"], data["box_dimensions"], data["tracking_number"],
                         data["risk_cover_type"], data["invoice_val"], data["other_charges"], data["is_fuel_charge_applied"],
-                        data["invoice_no"], data["eway_bill_no"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
+                        data["invoice_no"], data["eway_bill_no"], data["customer_reference"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
                         stored_name, orig_name, mime_type, size_bytes, uploaded_at,
                         now, shipment_id,
                     ),
                 )
+                _save_shipment_relations(conn, shipment_id, data, now)
                 if status_changed:
                     conn.execute(
                         """
@@ -1538,7 +1770,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
         _invalidate_shipment_caches(existing["awb"])
         _invalidate_shipment_caches(updated["awb"])
-        result = _serialize_shipment(updated)
+        rel_map = _load_shipment_relations_map(conn, [shipment_id])
+        result = _serialize_shipment(updated, rel_map.get(shipment_id))
         result["events"] = _shipment_events(conn, updated)
         return jsonify(result), 200
 
@@ -1579,9 +1812,122 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
         _invalidate_shipment_caches(updated["awb"])
-        result = _serialize_shipment(updated)
+        rel_map = _load_shipment_relations_map(conn, [shipment_id])
+        result = _serialize_shipment(updated, rel_map.get(shipment_id))
         result["events"] = _shipment_events(conn, updated)
         return jsonify(result), 200
+
+    # ---------- Invoice PDF & Multi-Invoice ZIP Endpoints ----------
+
+    @app.post("/api/invoices/pdf")
+    @login_required
+    def download_draft_invoice_pdf() -> Response | tuple[Response, int]:
+        body = request.get_json(silent=True) or {}
+        inv_raw = body.get("invoice")
+        if not isinstance(inv_raw, dict):
+            return jsonify({"error": "Invoice payload is required."}), 400
+
+        parsed_invs, errors, _ = validate_invoices_list([inv_raw], require_non_empty=True)
+        if errors or not parsed_invs:
+            first_msg = next((v for k, v in errors.items() if k != "invoices"), errors.get("invoices", "Invalid invoice data."))
+            return jsonify({"error": first_msg, "fields": errors}), 400
+
+        inv_idx = body.get("invoice_index") or 1
+        try:
+            inv_idx = max(1, int(inv_idx))
+        except (TypeError, ValueError):
+            inv_idx = 1
+
+        shipment_ctx = body.get("shipment") if isinstance(body.get("shipment"), dict) else {}
+        cfg = _public_settings(get_db())
+        pdf_bytes = generate_invoice_pdf_bytes(parsed_invs[0], shipment_ctx, cfg, invoice_index=inv_idx)
+        filename = sanitize_invoice_filename(parsed_invs[0]["invoice_number"], fallback_index=inv_idx)
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store, private",
+            },
+        )
+
+    @app.post("/api/invoices/zip")
+    @login_required
+    def download_draft_invoices_zip() -> Response | tuple[Response, int]:
+        body = request.get_json(silent=True) or {}
+        raw_list = body.get("invoices")
+        parsed_invs, errors, _ = validate_invoices_list(raw_list, require_non_empty=True)
+        if errors or not parsed_invs:
+            first_msg = next((v for k, v in errors.items() if k != "invoices"), errors.get("invoices", "Invalid invoices list."))
+            return jsonify({"error": first_msg, "fields": errors}), 400
+
+        shipment_ctx = body.get("shipment") if isinstance(body.get("shipment"), dict) else {}
+        cfg = _public_settings(get_db())
+        zip_bytes = generate_invoices_zip_bytes(parsed_invs, shipment_ctx, cfg)
+        zip_name = sanitize_zip_filename(clean_str(shipment_ctx.get("awb")))
+        return Response(
+            zip_bytes,
+            mimetype="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{zip_name}"',
+                "Cache-Control": "no-store, private",
+            },
+        )
+
+    @app.get("/api/shipments/<int:shipment_id>/invoices/<int:invoice_id>/pdf")
+    @login_required
+    def download_saved_invoice_pdf(shipment_id: int, invoice_id: int) -> Response | tuple[Response, int]:
+        conn = get_db()
+        row = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        if row is None:
+            return jsonify({"error": "Shipment not found."}), 404
+        rel_map = _load_shipment_relations_map(conn, [shipment_id])
+        serialized = _serialize_shipment(row, rel_map.get(shipment_id))
+        target = next((inv for inv in serialized["invoices"] if inv.get("id") == invoice_id), None)
+        if target is None:
+            return jsonify({"error": "Invoice not found for this shipment."}), 404
+
+        cfg = _public_settings(conn)
+        pdf_bytes = generate_invoice_pdf_bytes(
+            target,
+            serialized,
+            cfg,
+            invoice_index=int(target.get("position") or 1),
+        )
+        filename = sanitize_invoice_filename(target["invoice_number"], fallback_index=int(target.get("position") or 1))
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store, private",
+            },
+        )
+
+    @app.get("/api/shipments/<int:shipment_id>/invoices/zip")
+    @login_required
+    def download_saved_invoices_zip(shipment_id: int) -> Response | tuple[Response, int]:
+        conn = get_db()
+        row = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
+        if row is None:
+            return jsonify({"error": "Shipment not found."}), 404
+        rel_map = _load_shipment_relations_map(conn, [shipment_id])
+        serialized = _serialize_shipment(row, rel_map.get(shipment_id))
+        invoices = [inv for inv in serialized["invoices"] if clean_str(inv.get("invoice_number"))]
+        if not invoices:
+            return jsonify({"error": "No invoices available for this shipment."}), 404
+
+        cfg = _public_settings(conn)
+        zip_bytes = generate_invoices_zip_bytes(invoices, serialized, cfg)
+        zip_name = sanitize_zip_filename(serialized.get("awb"))
+        return Response(
+            zip_bytes,
+            mimetype="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{zip_name}"',
+                "Cache-Control": "no-store, private",
+            },
+        )
 
     @app.post("/api/shipments/<int:shipment_id>/receipt")
     @role_required("admin", "operator")
@@ -1718,6 +2064,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         stored_receipt = existing["receipt_stored_name"]
         with transaction(conn):
             delete_media_blob(conn, stored_receipt)
+            conn.execute("DELETE FROM shipment_invoices WHERE shipment_id = ?", (shipment_id,))
+            conn.execute("DELETE FROM shipment_parcels WHERE shipment_id = ?", (shipment_id,))
             conn.execute("DELETE FROM shipment_status_events WHERE shipment_id = ?", (shipment_id,))
             conn.execute("DELETE FROM shipments WHERE id = ?", (shipment_id,))
         _delete_receipt_on_disk(stored_receipt)
@@ -1837,6 +2185,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     ),
                 )
                 ship_id = cur.lastrowid
+                _save_shipment_relations(conn, int(ship_id), data, now)
                 conn.execute(
                     """
                     INSERT INTO shipment_status_events (shipment_id, status, location, note, event_at, created_by)

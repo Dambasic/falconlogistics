@@ -673,3 +673,190 @@ def test_multibox_dimensions_and_tracking_number(client):
     pub = client.get("/api/public/track/TRK-554433")
     assert pub.status_code == 200
     assert pub.get_json()["awb"] == "LR-998877"
+
+
+def _pdf_plain_text(pdf_bytes: bytes) -> str:
+    """Decompress FlateDecode PDF content streams for exact assertion checks in tests."""
+    import re
+    import zlib
+
+    chunks: list[str] = []
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.DOTALL):
+        try:
+            raw = zlib.decompress(m.group(1))
+            chunks.append(raw.decode("latin-1", "ignore"))
+        except zlib.error:
+            pass
+    return "\n".join(chunks)
+
+
+def test_multiple_invoices_parcels_pdf_zip_and_validation(client):
+    import zipfile
+
+    csrf = _login_admin(client)
+
+    # Validation checks: negative invoice amount, empty invoice no, duplicate invoice no, non-positive parcel
+    bad_payload = {
+        "awb": "FLC-INV-VAL-01",
+        "booking_date": "2026-12-29",
+        "booking_type": "Cash",
+        "shipment_type": "Domestic",
+        "courier_company": "Falcon",
+        "shipment_mode": "Surface",
+        "content_type": "NDOX",
+        "service_type": "Fasttrack",
+        "consignor_name": "Sender Val",
+        "consignor_city": "Pune",
+        "consignor_pincode": "411017",
+        "receiver_name": "Receiver Val",
+        "receiver_city": "Mumbai",
+        "receiver_pincode": "400001",
+        "rate": 1000,
+        "invoices": [
+            {"invoice_number": "INV-DUP", "invoice_amount": -10, "eway_bills": ["EWB111"]},
+            {"invoice_number": "INV-DUP", "invoice_amount": 500, "eway_bills": []},
+        ],
+        "parcels": [
+            {"length": 0, "width": 10, "height": 10, "weight_per_box": 0, "box_count": 0},
+        ],
+    }
+    bad_res = client.post("/api/shipments", json=bad_payload, headers={"X-CSRF-Token": csrf})
+    assert bad_res.status_code == 400
+    bad_fields = bad_res.get_json()["fields"]
+    assert "invoice_0_amount" in bad_fields
+    assert "invoice_1_number" in bad_fields
+    assert "parcel_0_length" in bad_fields
+    assert "parcel_0_weight" in bad_fields
+    assert "parcel_0_boxes" in bad_fields
+
+    # Exact verification scenario:
+    # Invoice #1 = Rs 2,335 (2 E-Way bills), Invoice #2 = Rs 3,562 -> Total = Rs 5,897
+    # Parcel #1: 45x45x45, 15 kg/box, 5 boxes (75 kg)
+    # Parcel #2: 60x60x60, 5 kg/box, 9 boxes (45 kg) -> Total = 14 Boxes, 120 KG
+    good_payload = {
+        "awb": "FLC-MULTI-14",
+        "booking_date": "2026-12-29",
+        "booking_type": "Credit without quotation",
+        "booking_action": "save",
+        "customer_reference": "PO-9910-M",
+        "shipment_type": "Domestic",
+        "courier_company": "Falcon",
+        "shipment_mode": "Surface",
+        "content_type": "NDOX",
+        "service_type": "Fasttrack",
+        "status": "Booked",
+        "consignor_name": "Apex Manufacturing",
+        "consignor_city": "Pune",
+        "consignor_pincode": "411026",
+        "receiver_name": "Beta Warehousing",
+        "receiver_city": "Bengaluru",
+        "receiver_pincode": "560001",
+        "product_name": "Precision Components",
+        "rate": 4200,
+        "invoices": [
+            {
+                "invoice_number": "1223",
+                "invoice_amount": 2335,
+                "eway_bills": ["EWB11002233", "EWB11002244"],
+            },
+            {
+                "invoice_number": "12358",
+                "invoice_amount": 3562,
+                "eway_bills": ["EWB99887766"],
+            },
+        ],
+        "parcels": [
+            {"length": 45, "width": 45, "height": 45, "weight_per_box": 15, "box_count": 5},
+            {"length": 60, "width": 60, "height": 60, "weight_per_box": 5, "box_count": 9},
+        ],
+    }
+
+    # Verify individual PDF download BEFORE saving (draft flow) & separation of invoice data
+    pdf_draft = client.post(
+        "/api/invoices/pdf",
+        json={
+            "invoice_index": 1,
+            "invoice": good_payload["invoices"][0],
+            "shipment": {**good_payload, "total_boxes": 14, "total_weight": 120},
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert pdf_draft.status_code == 200
+    assert pdf_draft.mimetype == "application/pdf"
+    assert "Falcon_Invoice_1223.pdf" in pdf_draft.headers["Content-Disposition"]
+    assert pdf_draft.data.startswith(b"%PDF-1.4")
+    pdf1_text = _pdf_plain_text(pdf_draft.data)
+    assert "1223" in pdf1_text
+    assert "2,335.00" in pdf1_text
+    assert "EWB11002233" in pdf1_text
+    assert "EWB11002244" in pdf1_text
+    assert "PO-9910-M" in pdf1_text
+    assert "12358" not in pdf1_text
+    assert "3,562.00" not in pdf1_text
+
+    # Verify ZIP package download BEFORE saving
+    zip_draft = client.post(
+        "/api/invoices/zip",
+        json={
+            "invoices": good_payload["invoices"],
+            "shipment": {**good_payload, "total_boxes": 14, "total_weight": 120},
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert zip_draft.status_code == 200
+    assert zip_draft.mimetype == "application/zip"
+    assert "Falcon_Invoices_FLC-MULTI-14.zip" in zip_draft.headers["Content-Disposition"]
+    with zipfile.ZipFile(io.BytesIO(zip_draft.data)) as zf:
+        names = zf.namelist()
+        assert names == ["Falcon_Invoice_1223.pdf", "Falcon_Invoice_12358.pdf"]
+        assert zf.read("Falcon_Invoice_1223.pdf").startswith(b"%PDF-1.4")
+        pdf2_text = _pdf_plain_text(zf.read("Falcon_Invoice_12358.pdf"))
+        assert "12358" in pdf2_text
+        assert "3,562.00" in pdf2_text
+        assert "EWB99887766" in pdf2_text
+        assert "EWB11002233" not in pdf2_text
+
+    # Save shipment & verify relational calculation results
+    created_res = client.post("/api/shipments", json=good_payload, headers={"X-CSRF-Token": csrf})
+    assert created_res.status_code == 201
+    saved = created_res.get_json()
+    sid = saved["id"]
+
+    assert saved["total_boxes"] == 14
+    assert saved["pieces"] == 14
+    assert saved["total_weight"] == 120.0
+    assert saved["actual_weight"] == 120.0
+    assert saved["total_invoice_amount"] == 5897.0
+    assert saved["invoice_val"] == 5897.0
+    assert saved["invoice_no"] == "1223, 12358"
+    assert saved["customer_reference"] == "PO-9910-M"
+    assert len(saved["invoices"]) == 2
+    assert saved["invoices"][0]["eway_bills"] == ["EWB11002233", "EWB11002244"]
+    assert len(saved["parcels"]) == 2
+    assert saved["parcels"][0]["total_weight"] == 75.0
+    assert saved["parcels"][1]["total_weight"] == 45.0
+
+    # Reopen saved shipment via GET & verify saved invoice PDF & ZIP endpoints
+    reopened = client.get(f"/api/shipments/{sid}").get_json()
+    assert reopened["total_boxes"] == 14
+    assert reopened["total_weight"] == 120.0
+    assert reopened["total_invoice_amount"] == 5897.0
+    inv1_id = reopened["invoices"][0]["id"]
+    assert client.get(f"/api/shipments/{sid}/invoices/{inv1_id}/pdf").data.startswith(b"%PDF-1.4")
+    saved_zip = client.get(f"/api/shipments/{sid}/invoices/zip")
+    assert saved_zip.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(saved_zip.data)) as zf:
+        assert len(zf.namelist()) == 2
+
+    # Save and Book update (idempotent replacement -> no duplicate child rows)
+    upd_payload = {
+        **good_payload,
+        "booking_action": "save_and_book",
+    }
+    upd_res = client.put(f"/api/shipments/{sid}", json=upd_payload, headers={"X-CSRF-Token": csrf})
+    assert upd_res.status_code == 200
+    upd = upd_res.get_json()
+    assert upd["status"] == "Booked"
+    assert len(upd["invoices"]) == 2
+    assert len(upd["parcels"]) == 2
+

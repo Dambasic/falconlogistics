@@ -53,7 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (documentsLoadPromise) return documentsLoadPromise;
     documentsLoadPromise = new Promise((resolve) => {
       const s = document.createElement("script");
-      s.src = "/static/js/documents.min.js?v=24";
+      s.src = "/static/js/documents.min.js?v=25";
       s.async = true;
       s.onload = () => resolve(Boolean(window.buildInvoiceDocument && window.buildBillTDocument));
       s.onerror = () => resolve(false);
@@ -1585,28 +1585,55 @@ document.addEventListener("DOMContentLoaded", () => {
       ])
     );
 
-    const detailBoxes = Array.isArray(s.box_dimensions) && s.box_dimensions.length
-      ? s.box_dimensions
+    const parcelList = Array.isArray(s.parcels) && s.parcels.length
+      ? s.parcels
+      : Array.isArray(s.box_dimensions) && s.box_dimensions.length
+      ? s.box_dimensions.map((b, i) => ({
+          position: i + 1,
+          length: b.length,
+          width: b.width,
+          height: b.height,
+          weight_per_box: b.weight_per_box ?? null,
+          box_count: b.box_count ?? 1,
+          total_weight: b.weight_per_box && b.box_count ? Number(b.weight_per_box) * Number(b.box_count) : null,
+        }))
       : s.length || s.width || s.height
-      ? [{ length: s.length, width: s.width, height: s.height }]
+      ? [{ position: 1, length: s.length, width: s.width, height: s.height, box_count: s.pieces || 1, total_weight: s.actual_weight }]
       : [];
-    if (detailBoxes.length) {
+    if (parcelList.length) {
       summary.appendChild(
-        el("div", { className: "panel", style: "background:var(--bg-surface);padding:0.7rem 0.9rem;margin-top:0.65rem;" }, [
-          el("strong", { style: "font-size:0.85rem;color:var(--falcon-purple);", textContent: "Box Sizes (L × W × H cm)" }),
-          el("p", {
-            style: "margin:0.25rem 0 0;font-size:0.86rem;color:var(--ink-secondary);",
-            textContent: detailBoxes
-              .map((b, i) => `Box ${i + 1}: ${b.length ?? "—"} × ${b.width ?? "—"} × ${b.height ?? "—"} cm`)
-              .join("   |   "),
+        el("div", { className: "panel", style: "background:var(--bg-surface);padding:0.75rem 0.95rem;margin-top:0.5rem;" }, [
+          el("strong", {
+            style: "font-size:0.86rem;color:var(--falcon-purple);",
+            textContent: `Parcel Dimensions (${s.total_boxes ?? s.pieces} Boxes · ${s.total_weight ?? s.actual_weight} kg total)`,
           }),
+          el(
+            "div",
+            { style: "display:grid;gap:0.3rem;margin-top:0.35rem;font-size:0.85rem;color:var(--ink-secondary);" },
+            parcelList.map((p, i) =>
+              el("div", {
+                textContent:
+                  p.weight_per_box !== null && p.weight_per_box !== undefined
+                    ? `Parcel #${i + 1}: ${p.length ?? "—"} × ${p.width ?? "—"} × ${p.height ?? "—"} cm · ${p.weight_per_box} kg/box × ${p.box_count || 1} boxes = ${p.total_weight ?? "—"} kg`
+                    : `Box ${i + 1}: ${p.length ?? "—"} × ${p.width ?? "—"} × ${p.height ?? "—"} cm`,
+              })
+            )
+          ),
         ])
+      );
+    }
+
+    if (s.customer_reference) {
+      summary.appendChild(
+        el("div", { className: "field-hint", textContent: `Customer reference: ${s.customer_reference}` })
       );
     }
 
     if (s.internal_note) {
       summary.appendChild(el("div", { className: "alert alert-info", textContent: `Internal note: ${s.internal_note}` }));
     }
+
+    renderDetailInvoicesArea(s);
 
     // Status update controls
     const canWrite = isOperatorOrAdmin();
@@ -2012,6 +2039,129 @@ document.addEventListener("DOMContentLoaded", () => {
     window.print();
   });
 
+  function parseFilenameFromDisposition(headerVal, fallback) {
+    if (!headerVal) return fallback;
+    const match = /filename="?([^";]+)"?/i.exec(headerVal);
+    return match && match[1] ? match[1] : fallback;
+  }
+
+  async function triggerFileDownload(url, fetchOpts, fallbackFilename) {
+    const resp = await fetch(url, { ...fetchOpts, credentials: "same-origin" });
+    if (!resp.ok) {
+      const ctype = resp.headers.get("content-type") || "";
+      const errData = ctype.includes("application/json") ? await resp.json().catch(() => ({})) : {};
+      const err = new Error(errData.error || `Download failed (${resp.status})`);
+      err.fields = errData.fields || {};
+      throw err;
+    }
+    const blob = await resp.blob();
+    const fname = parseFilenameFromDisposition(resp.headers.get("Content-Disposition"), fallbackFilename);
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+  }
+
+  function renderDetailInvoicesArea(s) {
+    const box = document.getElementById("detail-invoices-area");
+    if (!box) return;
+    box.replaceChildren();
+    const invs = Array.isArray(s.invoices) ? s.invoices.filter((i) => i.invoice_number || i.invoice_amount) : [];
+    if (!invs.length) {
+      box.appendChild(el("p", { className: "field-hint", textContent: "No invoices recorded for this shipment." }));
+      return;
+    }
+
+    const totalAmt = invs.reduce((acc, inv) => acc + (Number(inv.invoice_amount) || 0), 0);
+    const headRow = el("div", {
+      style: "display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.55rem;",
+    }, [
+      el("span", {
+        style: "font-weight:700;font-size:0.9rem;color:var(--falcon-purple);",
+        textContent: `Total Invoice Value: ${formatMoney(totalAmt)} (${invs.length} invoice${invs.length > 1 ? "s" : ""})`,
+      }),
+      el("button", {
+        type: "button",
+        className: "btn btn-secondary btn-sm",
+        textContent: "Download All Invoices (ZIP)",
+      }),
+    ]);
+    headRow.querySelector("button").addEventListener("click", async () => {
+      try {
+        const hasIds = invs.every((i) => i.id);
+        if (hasIds) {
+          await triggerFileDownload(`/api/shipments/${s.id}/invoices/zip`, { method: "GET" }, `Falcon_Invoices_${s.awb}.zip`);
+        } else {
+          await triggerFileDownload(
+            "/api/invoices/zip",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+              body: JSON.stringify({ invoices: invs, shipment: s }),
+            },
+            `Falcon_Invoices_${s.awb}.zip`
+          );
+        }
+        showToast("Downloaded all invoices ZIP.", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+    box.appendChild(headRow);
+
+    const listWrap = el("div", { style: "display:grid;gap:0.45rem;" });
+    invs.forEach((inv, idx) => {
+      const ewbs = Array.isArray(inv.eway_bills) && inv.eway_bills.length ? inv.eway_bills.join(", ") : "None";
+      const dlBtn = el("button", {
+        type: "button",
+        className: "btn btn-pdf-dl btn-sm",
+        textContent: `Invoice #${idx + 1} – Download PDF`,
+      });
+      dlBtn.addEventListener("click", async () => {
+        try {
+          if (inv.id) {
+            await triggerFileDownload(
+              `/api/shipments/${s.id}/invoices/${inv.id}/pdf`,
+              { method: "GET" },
+              `Falcon_Invoice_${inv.invoice_number || idx + 1}.pdf`
+            );
+          } else {
+            await triggerFileDownload(
+              "/api/invoices/pdf",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+                body: JSON.stringify({ invoice_index: idx + 1, invoice: inv, shipment: s }),
+              },
+              `Falcon_Invoice_${inv.invoice_number || idx + 1}.pdf`
+            );
+          }
+          showToast(`Downloaded Invoice #${idx + 1} PDF.`, "success");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      listWrap.appendChild(
+        el("div", { className: "detail-inv-row" }, [
+          el("div", {}, [
+            el("strong", {
+              className: "awb-mono",
+              textContent: `#${idx + 1} · ${inv.invoice_number || "Untitled"} — ${formatMoney(inv.invoice_amount)}`,
+            }),
+            el("div", { className: "field-hint", textContent: `E-Way Bill(s): ${ewbs}` }),
+          ]),
+          dlBtn,
+        ])
+      );
+    });
+    box.appendChild(listWrap);
+  }
+
   function renderDetailReceiptArea(s, canWrite) {
     const area = document.getElementById("detail-receipt-area");
     area.innerHTML = "";
@@ -2165,7 +2315,7 @@ document.addEventListener("DOMContentLoaded", () => {
     promptShipmentPermanentDelete(s);
   });
 
-  // ---------- Create / Edit Shipment Form ----------
+  // ---------- Create / Edit Shipment Form (Dynamic Multi-Invoice & Multi-Parcel) ----------
 
   const shipmentForm = document.getElementById("shipment-form");
   const sfBookingType = document.getElementById("sf-booking-type");
@@ -2175,75 +2325,508 @@ document.addEventListener("DOMContentLoaded", () => {
   const sfAdvToggle = document.getElementById("sf-advanced-toggle");
   const sfAdvSection = document.getElementById("sf-advanced-section");
   const sfPiecesInput = document.getElementById("sf-pieces");
-  const sfBoxesList = document.getElementById("sf-boxes-list");
-  let sfBoxRows = [{ length: "", width: "", height: "" }];
+  const sfWeightInput = document.getElementById("sf-weight");
+  const sfInvoicesList = document.getElementById("sf-invoices-list");
+  const sfParcelsList = document.getElementById("sf-parcels-list");
 
-  function syncBoxesToDom() {
-    if (!sfBoxesList) return;
-    sfBoxesList.replaceChildren();
-    sfBoxRows.forEach((box, idx) => {
-      const rowEl = el("div", { className: "box-dim-row" });
-      rowEl.appendChild(el("span", { className: "box-dim-badge", textContent: `Box ${idx + 1}` }));
+  let sfInvoiceRows = [{ invoice_number: "", invoice_amount: "", eway_bills: [""] }];
+  let sfParcelRows = [{ length: "", width: "", height: "", weight_per_box: "", box_count: "1" }];
+  let isSubmittingShipment = false;
 
-      [["length", "L (cm)"], ["width", "W (cm)"], ["height", "H (cm)"]].forEach(([key, ph]) => {
-        const inp = el("input", {
-          type: "number",
-          min: "0",
-          step: "0.1",
-          placeholder: ph,
-          "aria-label": `Box ${idx + 1} ${ph}`,
-          value: box[key] ?? "",
-        });
-        inp.addEventListener("input", () => {
-          sfBoxRows[idx][key] = inp.value;
-        });
-        rowEl.appendChild(inp);
+  function formatInrSummary(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "₹0";
+    return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function formatWeightSummary(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return "0";
+    return String(Number(n.toFixed(3)));
+  }
+
+  function computeLiveSummary() {
+    let totalBoxes = 0;
+    let totalWeight = 0;
+    sfParcelRows.forEach((p) => {
+      const boxes = Math.trunc(Number(p.box_count));
+      const wt = Number(p.weight_per_box);
+      if (Number.isInteger(boxes) && boxes >= 1) totalBoxes += boxes;
+      if (Number.isFinite(wt) && wt > 0 && Number.isInteger(boxes) && boxes >= 1) {
+        totalWeight += wt * boxes;
+      }
+    });
+
+    let totalInvoice = 0;
+    const perInvoice = sfInvoiceRows.map((inv, idx) => {
+      const amt = Number(inv.invoice_amount);
+      const cleanAmt = Number.isFinite(amt) && amt >= 0 ? amt : 0;
+      totalInvoice += cleanAmt;
+      return { index: idx + 1, amount: cleanAmt };
+    });
+
+    return {
+      totalBoxes,
+      totalWeight: Number(totalWeight.toFixed(3)),
+      totalInvoice: Number(totalInvoice.toFixed(2)),
+      perInvoice,
+    };
+  }
+
+  function syncLiveSummaryUI() {
+    const stats = computeLiveSummary();
+
+    const sumBoxes = document.getElementById("sf-sum-boxes");
+    const sumInv = document.getElementById("sf-sum-inv");
+    const sumWt = document.getElementById("sf-sum-wt");
+    const sumMeta = document.getElementById("sf-sum-meta");
+    if (sumBoxes) sumBoxes.textContent = String(stats.totalBoxes);
+    if (sumInv) sumInv.textContent = formatInrSummary(stats.totalInvoice);
+    if (sumWt) sumWt.textContent = formatWeightSummary(stats.totalWeight);
+    if (sumMeta) {
+      sumMeta.textContent = `${sfInvoiceRows.length} invoice${sfInvoiceRows.length > 1 ? "s" : ""} · ${sfParcelRows.length} parcel entr${sfParcelRows.length > 1 ? "ies" : "y"}`;
+    }
+
+    const pillsBox = document.getElementById("sf-invoice-breakdown-pills");
+    const calcInvTotal = document.getElementById("sf-invoice-calc-total");
+    if (pillsBox) {
+      pillsBox.replaceChildren(
+        ...stats.perInvoice.map((item) =>
+          el("span", {
+            className: "sf-breakdown-pill",
+            textContent: `Invoice #${item.index} = ${formatInrSummary(item.amount)}`,
+          })
+        )
+      );
+    }
+    if (calcInvTotal) calcInvTotal.textContent = formatInrSummary(stats.totalInvoice);
+
+    const pBoxes = document.getElementById("sf-parcel-total-boxes");
+    const pWeight = document.getElementById("sf-parcel-total-weight");
+    if (pBoxes) pBoxes.textContent = String(stats.totalBoxes);
+    if (pWeight) pWeight.textContent = `${formatWeightSummary(stats.totalWeight)} KG`;
+
+    if (sfPiecesInput) sfPiecesInput.value = String(stats.totalBoxes);
+    if (sfWeightInput) sfWeightInput.value = formatWeightSummary(stats.totalWeight);
+  }
+
+  function gatherShipmentContextForPdf() {
+    const stats = computeLiveSummary();
+    return {
+      awb: document.getElementById("sf-awb").value.trim(),
+      tracking_number: document.getElementById("sf-tracking-number").value.trim(),
+      customer_reference: document.getElementById("sf-customer-ref").value.trim(),
+      booking_date: document.getElementById("sf-booking-date").value,
+      booking_type: sfBookingType.value,
+      courier_company: document.getElementById("sf-courier").value.trim(),
+      shipment_mode: document.getElementById("sf-mode").value,
+      content_type: document.getElementById("sf-content-type").value,
+      service_type: document.getElementById("sf-service-type").value,
+      branch: document.getElementById("sf-branch").value.trim(),
+      product_name: document.getElementById("sf-product-name").value.trim(),
+      consignor_name: document.getElementById("sf-consignor-name").value.trim(),
+      consignor_phone: document.getElementById("sf-consignor-phone").value.trim(),
+      consignor_email: document.getElementById("sf-consignor-email").value.trim(),
+      consignor_city: document.getElementById("sf-consignor-city").value.trim(),
+      consignor_state: document.getElementById("sf-consignor-state").value.trim(),
+      consignor_pincode: document.getElementById("sf-consignor-pincode").value.trim(),
+      consignor_address: document.getElementById("sf-consignor-address").value.trim(),
+      receiver_name: document.getElementById("sf-receiver-name").value.trim(),
+      receiver_phone: document.getElementById("sf-receiver-phone").value.trim(),
+      receiver_email: document.getElementById("sf-receiver-email").value.trim(),
+      receiver_city: document.getElementById("sf-receiver-city").value.trim(),
+      receiver_state: document.getElementById("sf-receiver-state").value.trim(),
+      receiver_pincode: document.getElementById("sf-receiver-pincode").value.trim(),
+      receiver_address: document.getElementById("sf-receiver-address").value.trim(),
+      total_boxes: stats.totalBoxes,
+      total_weight: stats.totalWeight,
+    };
+  }
+
+  function validateInvoicesClientSide(indices = null) {
+    const errors = {};
+    const seen = new Set();
+    const targets = indices || sfInvoiceRows.map((_, i) => i);
+    // Track all numbers for duplicate detection
+    sfInvoiceRows.forEach((inv, idx) => {
+      const no = String(inv.invoice_number || "").trim();
+      const norm = no.toLowerCase();
+      if (targets.includes(idx)) {
+        if (!no) {
+          errors[`invoice_${idx}_number`] = `Invoice #${idx + 1} number cannot be empty.`;
+        } else if (seen.has(norm)) {
+          errors[`invoice_${idx}_number`] = `Duplicate invoice number '${no}'.`;
+        }
+        const rawAmt = String(inv.invoice_amount ?? "").trim();
+        const amtNum = Number(rawAmt);
+        if (rawAmt === "" || !Number.isFinite(amtNum) || amtNum < 0) {
+          errors[`invoice_${idx}_amount`] = `Invoice #${idx + 1} amount must be 0 or higher.`;
+        }
+      }
+      if (no) seen.add(norm);
+    });
+    return errors;
+  }
+
+  function validateParcelsClientSide() {
+    const errors = {};
+    if (!sfParcelRows.length) {
+      errors.parcels = "At least one parcel dimension entry is required.";
+      return errors;
+    }
+    sfParcelRows.forEach((p, idx) => {
+      [["length", "Length"], ["width", "Width"], ["height", "Height"]].forEach(([key, lbl]) => {
+        const val = Number(p[key]);
+        if (!Number.isFinite(val) || val <= 0) {
+          errors[`parcel_${idx}_${key}`] = `Parcel #${idx + 1} ${lbl} must be positive (> 0).`;
+        }
       });
+      const wt = Number(p.weight_per_box);
+      if (!Number.isFinite(wt) || wt <= 0) {
+        errors[`parcel_${idx}_weight`] = `Parcel #${idx + 1} weight per box must be greater than 0.`;
+      }
+      const boxes = Number(p.box_count);
+      if (!Number.isInteger(boxes) || boxes < 1) {
+        errors[`parcel_${idx}_boxes`] = `Parcel #${idx + 1} boxes must be a positive whole number.`;
+      }
+    });
+    return errors;
+  }
+
+  function serializeInvoicesPayload() {
+    return sfInvoiceRows.map((inv) => ({
+      invoice_number: String(inv.invoice_number || "").trim(),
+      invoice_amount: String(inv.invoice_amount ?? "").trim() === "" ? "" : Number(inv.invoice_amount),
+      eway_bills: (Array.isArray(inv.eway_bills) ? inv.eway_bills : [""])
+        .map((x) => String(x || "").trim().toUpperCase())
+        .filter(Boolean),
+    }));
+  }
+
+  function serializeParcelsPayload() {
+    return sfParcelRows.map((p) => ({
+      length: p.length,
+      width: p.width,
+      height: p.height,
+      weight_per_box: p.weight_per_box,
+      box_count: p.box_count,
+    }));
+  }
+
+  async function downloadSingleInvoicePdf(idx) {
+    clearShipmentFormErrors();
+    const errs = validateInvoicesClientSide([idx]);
+    if (Object.keys(errs).length) {
+      showShipmentFormFieldErrors(errs);
+      showToast(Object.values(errs)[0], "error");
+      return;
+    }
+    const inv = serializeInvoicesPayload()[idx];
+    try {
+      await triggerFileDownload(
+        "/api/invoices/pdf",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({
+            invoice_index: idx + 1,
+            invoice: inv,
+            shipment: gatherShipmentContextForPdf(),
+          }),
+        },
+        `Falcon_Invoice_${inv.invoice_number || idx + 1}.pdf`
+      );
+      showToast(`Downloaded Falcon_Invoice_${inv.invoice_number || idx + 1}.pdf`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+      if (err.fields) showShipmentFormFieldErrors(err.fields);
+    }
+  }
+
+  async function downloadAllInvoicesZip() {
+    clearShipmentFormErrors();
+    const errs = validateInvoicesClientSide(null);
+    if (Object.keys(errs).length) {
+      showShipmentFormFieldErrors(errs);
+      showToast(Object.values(errs)[0], "error");
+      return;
+    }
+    const allInvs = serializeInvoicesPayload();
+    const ctx = gatherShipmentContextForPdf();
+    try {
+      await triggerFileDownload(
+        "/api/invoices/zip",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+          body: JSON.stringify({ invoices: allInvs, shipment: ctx }),
+        },
+        `Falcon_Invoices_${ctx.awb || "Shipment"}.zip`
+      );
+      showToast(`Downloaded ZIP with ${allInvs.length} invoice PDF${allInvs.length > 1 ? "s" : ""}.`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+      if (err.fields) showShipmentFormFieldErrors(err.fields);
+    }
+  }
+
+  function clearFieldErrorByName(name) {
+    const inp = shipmentForm.querySelector(`[name="${name}"]`);
+    if (inp) inp.removeAttribute("aria-invalid");
+    const sp = shipmentForm.querySelector(`[data-error-for="${name}"]`);
+    if (sp) {
+      sp.hidden = true;
+      sp.textContent = "";
+    }
+  }
+
+  function renderInvoicesList() {
+    if (!sfInvoicesList) return;
+    sfInvoicesList.replaceChildren();
+    sfInvoiceRows.forEach((inv, idx) => {
+      if (!Array.isArray(inv.eway_bills) || !inv.eway_bills.length) {
+        inv.eway_bills = [""];
+      }
+      const noId = `sf-inv-no-${idx}`;
+      const amtId = `sf-inv-amt-${idx}`;
+
+      const cardHead = el("div", { className: "sf-invoice-card-head" }, [
+        el("span", { className: "sf-row-badge", textContent: `Invoice #${idx + 1}` }),
+        el("div", { className: "sf-invoice-card-actions" }, []),
+      ]);
+
+      const dlBtn = el("button", {
+        type: "button",
+        className: "btn btn-pdf-dl btn-sm",
+        textContent: `Invoice #${idx + 1} – Download PDF`,
+      });
+      dlBtn.addEventListener("click", () => downloadSingleInvoicePdf(idx));
 
       const remBtn = el("button", {
         type: "button",
-        className: "btn btn-ghost btn-sm",
-        textContent: "×",
-        "aria-label": `Remove Box ${idx + 1}`,
-        disabled: sfBoxRows.length <= 1,
+        className: "btn btn-red-remove btn-sm",
+        textContent: "−",
+        title: `Remove Invoice #${idx + 1}`,
+        "aria-label": `Remove Invoice ${idx + 1}`,
+        disabled: sfInvoiceRows.length <= 1,
       });
       remBtn.addEventListener("click", () => {
-        if (sfBoxRows.length <= 1) return;
-        sfBoxRows.splice(idx, 1);
-        sfPiecesInput.value = String(sfBoxRows.length);
-        syncBoxesToDom();
+        if (sfInvoiceRows.length <= 1) return;
+        sfInvoiceRows.splice(idx, 1);
+        renderInvoicesList();
+        syncLiveSummaryUI();
       });
-      rowEl.appendChild(remBtn);
-      sfBoxesList.appendChild(rowEl);
+
+      const actionsEl = cardHead.querySelector(".sf-invoice-card-actions");
+      actionsEl.appendChild(dlBtn);
+      actionsEl.appendChild(remBtn);
+
+      const noInput = el("input", {
+        type: "text",
+        id: noId,
+        name: `invoice_${idx}_number`,
+        className: "awb-mono",
+        placeholder: `e.g. 122${idx + 3}`,
+        value: inv.invoice_number ?? "",
+        required: true,
+      });
+      noInput.addEventListener("input", () => {
+        sfInvoiceRows[idx].invoice_number = noInput.value;
+        clearFieldErrorByName(`invoice_${idx}_number`);
+      });
+
+      const amtInput = el("input", {
+        type: "number",
+        id: amtId,
+        name: `invoice_${idx}_amount`,
+        min: "0",
+        step: "0.01",
+        placeholder: "0.00",
+        value: inv.invoice_amount ?? "",
+        required: true,
+      });
+      amtInput.addEventListener("input", () => {
+        sfInvoiceRows[idx].invoice_amount = amtInput.value;
+        clearFieldErrorByName(`invoice_${idx}_amount`);
+        syncLiveSummaryUI();
+      });
+
+      const fieldsGrid = el("div", { className: "form-grid-2" }, [
+        el("div", { className: "field", style: "margin-bottom:0;" }, [
+          el("label", { for: noId }, [`Invoice #${idx + 1} Number `, el("span", { className: "req-mark", textContent: "*" })]),
+          noInput,
+          el("span", { className: "field-error", "data-error-for": `invoice_${idx}_number`, hidden: true }),
+        ]),
+        el("div", { className: "field", style: "margin-bottom:0;" }, [
+          el("label", { for: amtId }, [`Invoice #${idx + 1} Amount (INR ₹) `, el("span", { className: "req-mark", textContent: "*" })]),
+          amtInput,
+          el("span", { className: "field-error", "data-error-for": `invoice_${idx}_amount`, hidden: true }),
+        ]),
+      ]);
+
+      // Multiple E-Way Bills sub-section
+      const addEwbBtn = el("button", {
+        type: "button",
+        className: "btn btn-green-add btn-sm",
+        textContent: "+ E-Way Bill",
+      });
+      addEwbBtn.addEventListener("click", () => {
+        sfInvoiceRows[idx].eway_bills.push("");
+        renderInvoicesList();
+        const added = document.getElementById(`sf-inv-${idx}-ewb-${sfInvoiceRows[idx].eway_bills.length - 1}`);
+        if (added) added.focus();
+      });
+
+      const ewbListEl = el("div", { className: "sf-ewb-list" });
+      inv.eway_bills.forEach((ewbVal, eIdx) => {
+        const ewbId = `sf-inv-${idx}-ewb-${eIdx}`;
+        const ewbInp = el("input", {
+          type: "text",
+          id: ewbId,
+          name: `invoice_${idx}_eway_${eIdx}`,
+          className: "awb-mono",
+          placeholder: `E-Way Bill #${eIdx + 1} (optional)`,
+          "aria-label": `Invoice ${idx + 1} E-Way Bill ${eIdx + 1}`,
+          value: ewbVal ?? "",
+        });
+        ewbInp.addEventListener("input", () => {
+          sfInvoiceRows[idx].eway_bills[eIdx] = ewbInp.value;
+          clearFieldErrorByName(`invoice_${idx}_eway_${eIdx}`);
+        });
+
+        const ewbRem = el("button", {
+          type: "button",
+          className: "btn btn-red-remove btn-sm",
+          textContent: "−",
+          title: `Remove E-Way Bill #${eIdx + 1}`,
+          "aria-label": `Remove Invoice ${idx + 1} E-Way Bill ${eIdx + 1}`,
+          disabled: inv.eway_bills.length <= 1 && !String(ewbVal || "").trim(),
+        });
+        ewbRem.addEventListener("click", () => {
+          if (sfInvoiceRows[idx].eway_bills.length > 1) {
+            sfInvoiceRows[idx].eway_bills.splice(eIdx, 1);
+          } else {
+            sfInvoiceRows[idx].eway_bills[0] = "";
+          }
+          renderInvoicesList();
+        });
+
+        const rowWrap = el("div", {}, [
+          el("div", { className: "sf-ewb-row" }, [ewbInp, ewbRem]),
+          el("span", { className: "field-error", "data-error-for": `invoice_${idx}_eway_${eIdx}`, hidden: true }),
+        ]);
+        ewbListEl.appendChild(rowWrap);
+      });
+
+      const ewbBox = el("div", { className: "sf-ewb-box" }, [
+        el("div", { className: "sf-ewb-head" }, [
+          el("span", { className: "sf-ewb-head-title", textContent: `E-Way Bill Number(s) — Invoice #${idx + 1}` }),
+          addEwbBtn,
+        ]),
+        ewbListEl,
+      ]);
+
+      const card = el("div", { className: "sf-invoice-card" }, [cardHead, fieldsGrid, ewbBox]);
+      sfInvoicesList.appendChild(card);
     });
   }
 
-  function resizeBoxRowsToCount(count) {
-    const target = Math.max(1, Math.min(50, Math.round(Number(count) || 1)));
-    while (sfBoxRows.length < target) {
-      sfBoxRows.push({ length: "", width: "", height: "" });
-    }
-    if (sfBoxRows.length > target) {
-      sfBoxRows.length = target;
-    }
-    syncBoxesToDom();
+  function renderParcelsList() {
+    if (!sfParcelsList) return;
+    sfParcelsList.replaceChildren();
+    sfParcelRows.forEach((p, idx) => {
+      const subId = `sf-parcel-sub-${idx}`;
+      const calcRowWeight = () => {
+        const w = Number(sfParcelRows[idx].weight_per_box);
+        const b = Math.trunc(Number(sfParcelRows[idx].box_count));
+        return Number.isFinite(w) && w > 0 && Number.isInteger(b) && b >= 1 ? w * b : 0;
+      };
+
+      const makeNumericField = (key, labelText, placeholder, stepVal, errKey) => {
+        const fieldId = `sf-parcel-${idx}-${key}`;
+        const inp = el("input", {
+          type: "number",
+          id: fieldId,
+          name: errKey,
+          min: key === "box_count" ? "1" : "0.01",
+          step: stepVal,
+          placeholder,
+          "aria-label": `Parcel ${idx + 1} ${labelText}`,
+          value: p[key] ?? "",
+          required: true,
+        });
+        inp.addEventListener("input", () => {
+          sfParcelRows[idx][key] = inp.value;
+          clearFieldErrorByName(errKey);
+          const subNode = document.getElementById(subId);
+          if (subNode) subNode.textContent = `${formatWeightSummary(calcRowWeight())} KG`;
+          syncLiveSummaryUI();
+        });
+        return el("div", { className: "sf-parcel-field" }, [
+          el("label", { for: fieldId, textContent: labelText }),
+          inp,
+          el("span", { className: "field-error", "data-error-for": errKey, hidden: true }),
+        ]);
+      };
+
+      const remBtn = el("button", {
+        type: "button",
+        className: "btn btn-red-remove btn-sm",
+        textContent: "−",
+        title: `Remove Parcel Dimensions #${idx + 1}`,
+        "aria-label": `Remove Parcel Dimensions ${idx + 1}`,
+        disabled: sfParcelRows.length <= 1,
+      });
+      remBtn.addEventListener("click", () => {
+        if (sfParcelRows.length <= 1) return;
+        sfParcelRows.splice(idx, 1);
+        renderParcelsList();
+        syncLiveSummaryUI();
+      });
+
+      const rowHead = el("div", { className: "sf-parcel-row-head" }, [
+        el("span", { className: "sf-row-badge", textContent: `Parcel #${idx + 1}` }),
+      ]);
+
+      const rowEl = el("div", { className: "sf-parcel-row" }, [
+        rowHead,
+        makeNumericField("length", "Length (cm)", "L", "0.1", `parcel_${idx}_length`),
+        makeNumericField("width", "Width (cm)", "W", "0.1", `parcel_${idx}_width`),
+        makeNumericField("height", "Height (cm)", "H", "0.1", `parcel_${idx}_height`),
+        makeNumericField("weight_per_box", "Weight / Box (KG)", "KG", "0.01", `parcel_${idx}_weight`),
+        makeNumericField("box_count", "Boxes", "Qty", "1", `parcel_${idx}_boxes`),
+        el("div", { id: subId, className: "sf-parcel-subtotal", textContent: `${formatWeightSummary(calcRowWeight())} KG` }),
+        el("div", { className: "sf-parcel-remove-cell" }, [remBtn]),
+      ]);
+
+      sfParcelsList.appendChild(rowEl);
+    });
   }
 
-  sfPiecesInput.addEventListener("input", () => {
-    const n = Number(sfPiecesInput.value);
-    if (Number.isInteger(n) && n >= 1) {
-      resizeBoxRowsToCount(n);
-    }
-  });
-
-  document.getElementById("sf-add-box-btn").addEventListener("click", () => {
-    if (sfBoxRows.length >= 50) {
-      showToast("Up to 50 individual box dimension rows supported.", "error");
+  document.getElementById("sf-add-invoice-btn").addEventListener("click", () => {
+    if (sfInvoiceRows.length >= 100) {
+      showToast("Maximum 100 invoices supported per shipment.", "error");
       return;
     }
-    sfBoxRows.push({ length: "", width: "", height: "" });
-    sfPiecesInput.value = String(sfBoxRows.length);
-    syncBoxesToDom();
+    sfInvoiceRows.push({ invoice_number: "", invoice_amount: "", eway_bills: [""] });
+    renderInvoicesList();
+    syncLiveSummaryUI();
+    const nextInp = document.getElementById(`sf-inv-no-${sfInvoiceRows.length - 1}`);
+    if (nextInp) nextInp.focus();
+  });
+
+  document.getElementById("sf-download-all-invoices-btn").addEventListener("click", downloadAllInvoicesZip);
+
+  document.getElementById("sf-add-parcel-btn").addEventListener("click", () => {
+    if (sfParcelRows.length >= 100) {
+      showToast("Maximum 100 parcel entries supported per shipment.", "error");
+      return;
+    }
+    sfParcelRows.push({ length: "", width: "", height: "", weight_per_box: "", box_count: "1" });
+    renderParcelsList();
+    syncLiveSummaryUI();
+    const nextInp = document.getElementById(`sf-parcel-${sfParcelRows.length - 1}-length`);
+    if (nextInp) nextInp.focus();
   });
 
   function syncBookingTypeAndCodUI() {
@@ -2340,6 +2923,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("sf-vehicle-number").value = existing ? existing.vehicle_number || "" : "";
     document.getElementById("sf-vehicle-type").value = existing ? existing.vehicle_type || "" : "";
     document.getElementById("sf-tracking-number").value = existing ? existing.tracking_number || "" : "";
+    document.getElementById("sf-customer-ref").value = existing ? existing.customer_reference || "" : "";
     document.getElementById("sf-status").value = existing ? existing.status : "Booked";
     document.getElementById("sf-delivery-date").value = existing ? existing.delivery_date || "" : "";
     document.getElementById("sf-branch").value = existing ? existing.branch : defs.default_branch || "Pune";
@@ -2362,37 +2946,71 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("sf-receiver-country").value = existing ? existing.receiver_country : "India";
     document.getElementById("sf-receiver-address").value = existing ? existing.receiver_address : "";
 
-    document.getElementById("sf-pieces").value = existing ? existing.pieces : 1;
-    document.getElementById("sf-weight").value = existing ? existing.actual_weight : "";
     document.getElementById("sf-rate").value = existing && existing.rate !== null ? existing.rate : "";
     document.getElementById("sf-is-cod").checked = existing ? Boolean(existing.is_cod) : false;
     document.getElementById("sf-cod-amount").value = existing && existing.cod_amount ? existing.cod_amount : "";
     document.getElementById("sf-internal-note").value = existing ? existing.internal_note : "";
 
-    // Multi-box dimensions
-    const initCount = Math.max(1, Math.min(50, Number(existing ? existing.pieces : 1) || 1));
-    const existingBoxes = existing && Array.isArray(existing.box_dimensions) && existing.box_dimensions.length
-      ? existing.box_dimensions
-      : existing && (existing.length !== null || existing.width !== null || existing.height !== null)
-      ? [{ length: existing.length, width: existing.width, height: existing.height }]
-      : [];
-    sfBoxRows = Array.from({ length: initCount }, (_, idx) => {
-      const b = existingBoxes[idx];
-      return {
-        length: b && b.length !== null && b.length !== undefined ? String(b.length) : "",
-        width: b && b.width !== null && b.width !== undefined ? String(b.width) : "",
-        height: b && b.height !== null && b.height !== undefined ? String(b.height) : "",
-      };
-    });
-    syncBoxesToDom();
+    // Dynamic Invoices & E-Way Bills
+    if (existing && Array.isArray(existing.invoices) && existing.invoices.length) {
+      sfInvoiceRows = existing.invoices.map((inv) => ({
+        invoice_number: inv.invoice_number || "",
+        invoice_amount:
+          inv.invoice_amount !== null && inv.invoice_amount !== undefined ? String(inv.invoice_amount) : "",
+        eway_bills:
+          Array.isArray(inv.eway_bills) && inv.eway_bills.length
+            ? inv.eway_bills.map((x) => String(x || ""))
+            : [""],
+      }));
+    } else if (existing && (existing.invoice_no || existing.invoice_val !== null || existing.eway_bill_no)) {
+      const ewbs = existing.eway_bill_no
+        ? String(existing.eway_bill_no).split(",").map((x) => x.trim()).filter(Boolean)
+        : [];
+      sfInvoiceRows = [
+        {
+          invoice_number: existing.invoice_no || "",
+          invoice_amount: existing.invoice_val !== null && existing.invoice_val !== undefined ? String(existing.invoice_val) : "0",
+          eway_bills: ewbs.length ? ewbs : [""],
+        },
+      ];
+    } else {
+      sfInvoiceRows = [{ invoice_number: "", invoice_amount: "", eway_bills: [""] }];
+    }
+    renderInvoicesList();
+
+    // Dynamic Parcel Dimensions (each entry: L, W, H, weight of ONE box, number of boxes)
+    if (existing && Array.isArray(existing.parcels) && existing.parcels.length) {
+      sfParcelRows = existing.parcels.map((p) => ({
+        length: p.length !== null && p.length !== undefined ? String(p.length) : "",
+        width: p.width !== null && p.width !== undefined ? String(p.width) : "",
+        height: p.height !== null && p.height !== undefined ? String(p.height) : "",
+        weight_per_box: p.weight_per_box !== null && p.weight_per_box !== undefined ? String(p.weight_per_box) : "",
+        box_count: p.box_count !== null && p.box_count !== undefined ? String(p.box_count) : "1",
+      }));
+    } else if (existing) {
+      const legacyBoxes = Math.max(1, Number(existing.pieces || 1));
+      const legacyPerBox = existing.actual_weight ? Number((Number(existing.actual_weight) / legacyBoxes).toFixed(3)) : "";
+      const firstBox =
+        Array.isArray(existing.box_dimensions) && existing.box_dimensions.length ? existing.box_dimensions[0] : {};
+      sfParcelRows = [
+        {
+          length: existing.length || firstBox.length || "",
+          width: existing.width || firstBox.width || "",
+          height: existing.height || firstBox.height || "",
+          weight_per_box: legacyPerBox ? String(legacyPerBox) : "",
+          box_count: String(legacyBoxes),
+        },
+      ];
+    } else {
+      sfParcelRows = [{ length: "", width: "", height: "", weight_per_box: "", box_count: "1" }];
+    }
+    renderParcelsList();
+    syncLiveSummaryUI();
 
     // Advanced
     document.getElementById("sf-product-name").value = existing ? existing.product_name : "";
     document.getElementById("sf-risk-cover").value = existing ? existing.risk_cover_type : "Company";
-    document.getElementById("sf-invoice-val").value = existing && existing.invoice_val !== null ? existing.invoice_val : "";
     document.getElementById("sf-other-charges").value = existing ? existing.other_charges : 0;
-    document.getElementById("sf-invoice-no").value = existing ? existing.invoice_no : "";
-    document.getElementById("sf-eway-bill").value = existing ? existing.eway_bill_no : "";
     document.getElementById("sf-fuel-charge").checked = existing ? Boolean(existing.is_fuel_charge_applied) : false;
 
     const existingReceiptBox = document.getElementById("sf-existing-receipt");
@@ -2423,28 +3041,43 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById(id).addEventListener("click", () => openShipmentForm(null));
   });
 
-  shipmentForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  async function submitShipmentForm(action) {
+    if (isSubmittingShipment) return;
     clearShipmentFormErrors();
-    const submitBtn = document.getElementById("shipment-form-submit");
-    submitBtn.disabled = true;
 
+    const clientErrors = {
+      ...validateInvoicesClientSide(null),
+      ...validateParcelsClientSide(),
+    };
+    if (Object.keys(clientErrors).length) {
+      const formErr = document.getElementById("shipment-form-error");
+      formErr.textContent = "Please fix the highlighted invoice and parcel dimension fields.";
+      formErr.hidden = false;
+      showShipmentFormFieldErrors(clientErrors);
+      return;
+    }
+
+    const saveBtn = document.getElementById("sf-save-btn");
+    const bookBtn = document.getElementById("shipment-form-submit");
+    const clearBtn = document.getElementById("sf-clear-btn");
+    isSubmittingShipment = true;
+    saveBtn.disabled = true;
+    bookBtn.disabled = true;
+    clearBtn.disabled = true;
+
+    if (action === "save_and_book") {
+      document.getElementById("sf-status").value = "Booked";
+    }
+
+    const stats = computeLiveSummary();
     const fd = new FormData(shipmentForm);
+    fd.set("booking_action", action);
+    fd.set("pieces", String(stats.totalBoxes));
+    fd.set("actual_weight", String(stats.totalWeight));
     fd.set("is_cod", sfIsCod.checked ? "1" : "0");
     fd.set("is_fuel_charge_applied", document.getElementById("sf-fuel-charge").checked ? "1" : "0");
-    const nonEmptyBoxes = sfBoxRows
-      .filter((b) => String(b.length).trim() !== "" || String(b.width).trim() !== "" || String(b.height).trim() !== "")
-      .map((b) => ({
-        length: String(b.length).trim() === "" ? null : b.length,
-        width: String(b.width).trim() === "" ? null : b.width,
-        height: String(b.height).trim() === "" ? null : b.height,
-      }));
-    fd.set("box_dimensions", JSON.stringify(nonEmptyBoxes));
-    if (nonEmptyBoxes.length) {
-      if (nonEmptyBoxes[0].length !== null) fd.set("length", nonEmptyBoxes[0].length);
-      if (nonEmptyBoxes[0].width !== null) fd.set("width", nonEmptyBoxes[0].width);
-      if (nonEmptyBoxes[0].height !== null) fd.set("height", nonEmptyBoxes[0].height);
-    }
+    fd.set("invoices", JSON.stringify(serializeInvoicesPayload()));
+    fd.set("parcels", JSON.stringify(serializeParcelsPayload()));
     if (!sfReceipt.files || !sfReceipt.files[0]) {
       fd.delete("receipt");
     }
@@ -2455,7 +3088,8 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const saved = await apiFetch(url, { method, body: fd });
       closeDialog("shipment-form-dialog");
-      showToast(state.editingShipmentId ? `Updated ${saved.awb}.` : `Created ${saved.awb}.`, "success");
+      const verb = action === "save_and_book" ? "Saved & Booked" : state.editingShipmentId ? "Updated" : "Saved";
+      showToast(`${verb} ${saved.awb} (${saved.total_boxes} boxes · ₹${saved.total_invoice_amount} · ${saved.total_weight} kg).`, "success");
       refreshActiveViews();
     } catch (err) {
       const formErr = document.getElementById("shipment-form-error");
@@ -2463,8 +3097,54 @@ document.addEventListener("DOMContentLoaded", () => {
       formErr.hidden = false;
       showShipmentFormFieldErrors(err.fields);
     } finally {
-      submitBtn.disabled = false;
+      isSubmittingShipment = false;
+      saveBtn.disabled = false;
+      bookBtn.disabled = false;
+      clearBtn.disabled = false;
     }
+  }
+
+  shipmentForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitShipmentForm("save_and_book");
+  });
+
+  document.getElementById("sf-save-btn").addEventListener("click", () => {
+    submitShipmentForm("save");
+  });
+
+  document.getElementById("sf-clear-btn").addEventListener("click", () => {
+    confirmAction(
+      "Clear Shipment Form",
+      "Clear all entered shipment details, invoices, E-Way bills, and parcel dimensions? Calculated totals will be reset to zero.",
+      () => {
+        clearShipmentFormErrors();
+        shipmentForm.reset();
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const defs = state.settings || {};
+        document.getElementById("sf-booking-date").value = todayIso;
+        document.getElementById("sf-booking-type").value = "Cash";
+        document.getElementById("sf-shipment-type").value = "Domestic";
+        document.getElementById("sf-courier").value = "Falcon";
+        document.getElementById("sf-mode").value = defs.default_mode || "Air";
+        document.getElementById("sf-content-type").value = "NDOX";
+        document.getElementById("sf-service-type").value = defs.default_service || "Fasttrack";
+        document.getElementById("sf-status").value = "Booked";
+        document.getElementById("sf-branch").value = defs.default_branch || "Pune";
+        document.getElementById("sf-consignor-country").value = "India";
+        document.getElementById("sf-receiver-country").value = "India";
+        document.getElementById("sf-risk-cover").value = "Company";
+        document.getElementById("sf-other-charges").value = 0;
+        document.getElementById("sf-receipt-selected").textContent = "";
+        sfInvoiceRows = [{ invoice_number: "", invoice_amount: "", eway_bills: [""] }];
+        sfParcelRows = [{ length: "", width: "", height: "", weight_per_box: "", box_count: "1" }];
+        renderInvoicesList();
+        renderParcelsList();
+        syncLiveSummaryUI();
+        syncBookingTypeAndCodUI();
+        showToast("Form cleared and totals reset.", "info");
+      }
+    );
   });
 
   // ---------- Bulk Excel Upload ----------

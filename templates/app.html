@@ -7,7 +7,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Operations Workspace | Falcon Logistics</title>
   <link rel="icon" type="image/png" href="/static/falcon-logo-sm.png">
-  <link rel="stylesheet" href="/static/css/styles.min.css?v=24">
+  <link rel="stylesheet" href="/static/css/styles.min.css?v=25">
 </head>
 <body>
   <a href="#ops-main" class="skip-link visually-hidden">Skip to workspace content</a>
@@ -612,6 +612,9 @@
       <div id="detail-journey" class="journey-box"></div>
       <ol id="detail-timeline" class="timeline-list"></ol>
 
+      <div class="form-section-title">Invoices &amp; E-Way Bills</div>
+      <div id="detail-invoices-area"></div>
+
       <div class="form-section-title">Customer-Visible Receipt Attachment</div>
       <div class="alert alert-warning" style="margin-bottom: 0.85rem;">
         Documents attached here are visible on <code>/track</code> to anyone who knows this AWB. Do not attach private internal-only records.
@@ -630,19 +633,31 @@
 
   <!-- Dialog: Create / Edit Shipment -->
   <dialog id="shipment-form-dialog" class="falcon-dialog" aria-labelledby="shipment-form-title">
-    <div class="dialog-head">
-      <h1 id="shipment-form-title">Create Shipment</h1>
-      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="shipment-form-dialog">Close</button>
+    <div class="dialog-head-stack">
+      <div class="dialog-head">
+        <h1 id="shipment-form-title">Create Shipment</h1>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="shipment-form-dialog">Close</button>
+      </div>
+      <div id="sf-live-summary" class="sf-summary-banner" role="region" aria-label="Live shipment summary" aria-live="polite">
+        <div class="sf-summary-line">
+          <span class="sf-summary-metric">BOXES: <strong id="sf-sum-boxes">1</strong></span>
+          <span class="sf-summary-sep" aria-hidden="true">|</span>
+          <span class="sf-summary-metric">INV. (INR): <strong id="sf-sum-inv">₹0</strong></span>
+          <span class="sf-summary-sep" aria-hidden="true">|</span>
+          <span class="sf-summary-metric">WT. (KG): <strong id="sf-sum-wt">0</strong></span>
+        </div>
+        <span id="sf-sum-meta" class="sf-summary-sub">1 invoice · 1 parcel entry</span>
+      </div>
     </div>
-    <form id="shipment-form" novalidate>
+    <form id="shipment-form" aria-labelledby="shipment-form-title" novalidate>
       <div class="dialog-body">
         <div id="shipment-form-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
 
         <div class="form-grid-3">
           <div class="field">
             <label for="sf-awb">AWB number <span class="req-mark">*</span></label>
-            <div style="display: flex; gap: 0.4rem;">
-              <input type="text" id="sf-awb" name="awb" class="awb-mono" required>
+            <div class="sf-awb-row">
+              <input type="text" id="sf-awb" name="awb" class="awb-mono" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
               <button type="button" id="sf-gen-awb" class="btn btn-secondary btn-sm">Auto</button>
             </div>
             <span class="field-error" data-error-for="awb" hidden></span>
@@ -696,7 +711,7 @@
           </div>
         </div>
 
-        <div class="form-grid-3">
+        <div class="form-grid-4 form-grid-2">
           <div class="field">
             <label for="sf-vehicle-number">Vehicle / Truck number</label>
             <input type="text" id="sf-vehicle-number" name="vehicle_number" placeholder="e.g. MH12AB1234" class="awb-mono">
@@ -711,6 +726,11 @@
             <label for="sf-tracking-number">Courier tracking number</label>
             <input type="text" id="sf-tracking-number" name="tracking_number" placeholder="Optional (defaults to LR No)" class="awb-mono">
             <span class="field-error" data-error-for="tracking_number" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-customer-ref">Customer reference</label>
+            <input type="text" id="sf-customer-ref" name="customer_reference" placeholder="Optional PO / ref number">
+            <span class="field-error" data-error-for="customer_reference" hidden></span>
           </div>
         </div>
 
@@ -816,16 +836,69 @@
           </fieldset>
         </div>
 
-        <div class="form-section-title">Package, Charge &amp; COD</div>
+        <div class="form-section-title">Invoices &amp; E-Way Bills</div>
+        <section class="sf-card-block" aria-labelledby="sf-invoices-heading">
+          <div class="sf-card-head">
+            <div>
+              <h2 id="sf-invoices-heading" class="sf-card-title">Multiple Invoices</h2>
+              <p class="sf-card-sub">Add invoices manually. Totals are automatically calculated in INR.</p>
+            </div>
+            <div class="sf-card-head-actions">
+              <button type="button" id="sf-download-all-invoices-btn" class="btn btn-secondary btn-sm">Download All Invoices</button>
+              <button type="button" id="sf-add-invoice-btn" class="btn btn-green-add btn-sm">+ Add Invoice</button>
+            </div>
+          </div>
+
+          <div id="sf-invoice-top-summary" class="sf-calc-strip" aria-live="polite">
+            <div id="sf-invoice-breakdown-pills" class="sf-breakdown-pills">Invoice #1 = ₹0</div>
+            <div class="sf-calc-total">
+              Total Invoice Amount = <strong id="sf-invoice-calc-total">₹0</strong>
+            </div>
+          </div>
+
+          <div id="sf-invoices-list" class="sf-dynamic-list"></div>
+          <span class="field-error" data-error-for="invoices" hidden></span>
+        </section>
+
+        <div class="form-section-title">Parcel Dimensions, Boxes &amp; Weight</div>
+        <section class="sf-card-block" aria-labelledby="sf-parcels-heading">
+          <div class="sf-card-head">
+            <div>
+              <h2 id="sf-parcels-heading" class="sf-card-title">Parcel Dimensions</h2>
+              <p class="sf-card-sub">Enter L &times; W &times; H, Weight per <strong>ONE</strong> box (KG), and Number of Boxes.</p>
+            </div>
+            <button type="button" id="sf-add-parcel-btn" class="btn btn-green-add btn-sm">+ Add Parcel</button>
+          </div>
+
+          <div id="sf-parcels-header" class="sf-parcel-colheads" aria-hidden="true">
+            <span>Parcel</span>
+            <span>Length (cm)</span>
+            <span>Width (cm)</span>
+            <span>Height (cm)</span>
+            <span>Weight / Box (KG)</span>
+            <span>Boxes</span>
+            <span>Total Weight</span>
+            <span></span>
+          </div>
+          <div id="sf-parcels-list" class="sf-dynamic-list"></div>
+          <span class="field-error" data-error-for="parcels" hidden></span>
+
+          <div class="sf-calc-strip" style="margin-top: 0.75rem;">
+            <div class="sf-calc-metric">Total Boxes: <strong id="sf-parcel-total-boxes">1</strong></div>
+            <div class="sf-calc-total">Total Shipment Weight: <strong id="sf-parcel-total-weight">0 KG</strong></div>
+          </div>
+        </section>
+
+        <div class="form-section-title">Calculated Totals, Charge &amp; COD</div>
         <div class="form-grid-3">
           <div class="field">
-            <label for="sf-pieces">Pieces / Boxes <span class="req-mark">*</span></label>
-            <input type="number" id="sf-pieces" name="pieces" min="1" step="1" value="1" required>
+            <label for="sf-pieces">Total boxes (auto-calculated)</label>
+            <input type="number" id="sf-pieces" name="pieces" value="1" readonly class="input-calculated">
             <span class="field-error" data-error-for="pieces" hidden></span>
           </div>
           <div class="field">
-            <label for="sf-weight">Actual weight (kg) <span class="req-mark">*</span></label>
-            <input type="number" id="sf-weight" name="actual_weight" min="0.01" step="0.01" required>
+            <label for="sf-weight">Total shipment weight in kg (auto-calculated)</label>
+            <input type="number" id="sf-weight" name="actual_weight" value="0" readonly class="input-calculated">
             <span class="field-error" data-error-for="actual_weight" hidden></span>
           </div>
           <div class="field">
@@ -833,18 +906,6 @@
             <input type="number" id="sf-rate" name="rate" min="0" step="0.01">
             <span class="field-error" data-error-for="rate" hidden></span>
           </div>
-        </div>
-
-        <div class="box-dims-panel">
-          <div class="box-dims-head">
-            <div>
-              <strong style="font-size: 0.92rem; color: var(--falcon-purple);">Box Dimensions (cm) — Size per box</strong>
-              <span class="field-hint" style="display: block;">Changing Pieces or clicking Add box creates individual L &times; W &times; H inputs for each box.</span>
-            </div>
-            <button type="button" id="sf-add-box-btn" class="btn btn-secondary btn-sm">+ Add box</button>
-          </div>
-          <div id="sf-boxes-list" class="box-dims-list"></div>
-          <span class="field-error" data-error-for="box_dimensions" hidden></span>
         </div>
 
         <div class="form-grid-3" style="align-items: end;">
@@ -910,22 +971,8 @@
                 </select>
               </div>
               <div class="field">
-                <label for="sf-invoice-val">Invoice value (₹)</label>
-                <input type="number" id="sf-invoice-val" name="invoice_val" min="0" step="0.01">
-              </div>
-            </div>
-            <div class="form-grid-3">
-              <div class="field">
                 <label for="sf-other-charges">Other charges (₹)</label>
                 <input type="number" id="sf-other-charges" name="other_charges" min="0" step="0.01" value="0">
-              </div>
-              <div class="field">
-                <label for="sf-invoice-no">Invoice number</label>
-                <input type="text" id="sf-invoice-no" name="invoice_no">
-              </div>
-              <div class="field">
-                <label for="sf-eway-bill">E-Way bill number</label>
-                <input type="text" id="sf-eway-bill" name="eway_bill_no">
               </div>
             </div>
             <label class="checkbox-row">
@@ -936,9 +983,15 @@
         </div>
       </div>
 
-      <div class="dialog-foot">
-        <button type="button" class="btn btn-secondary" data-close-dialog="shipment-form-dialog">Cancel</button>
-        <button type="submit" id="shipment-form-submit" class="btn btn-primary">Save shipment</button>
+      <div class="dialog-foot sf-dialog-foot">
+        <div class="sf-foot-left">
+          <button type="button" id="sf-clear-btn" class="btn btn-danger-outline">Clear</button>
+        </div>
+        <div class="sf-foot-right">
+          <button type="button" class="btn btn-secondary" data-close-dialog="shipment-form-dialog">Cancel</button>
+          <button type="button" id="sf-save-btn" class="btn btn-secondary">Save</button>
+          <button type="submit" id="shipment-form-submit" class="btn btn-primary">Save and Book</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -1141,6 +1194,6 @@
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
   <script src="/static/js/stepper.min.js?v=6" defer></script>
-  <script src="/static/js/app.min.js?v=22" defer></script>
+  <script src="/static/js/app.min.js?v=23" defer></script>
 </body>
 </html>
