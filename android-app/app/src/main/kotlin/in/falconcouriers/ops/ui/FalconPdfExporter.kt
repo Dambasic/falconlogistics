@@ -310,7 +310,7 @@ object FalconPdfExporter {
       drawWrapped(c, cfg.workspaceName.uppercase(), centerX, margin + 15f, centerW, tp(15f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(c, "All Types Of Courier, Cargo, Express & Dedicated Fleet Logistics", centerX, margin + 33f, centerW, tp(7.8f, bold = true, color = coral), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(c, "Office : ${cfg.supportAddress}", centerX, margin + 44f, centerW, tp(7.3f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, "Mob.: ${cfg.supportPhone}   Email : ${cfg.supportEmail}   WEB : https://falconcouriers.in", centerX, margin + 54f, centerW, tp(7.1f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "Mob.: ${cfg.supportPhone}   Email : ${cfg.supportEmail}   WEB : https://falconlogistic.in", centerX, margin + 54f, centerW, tp(7.1f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
 
       val headBot = margin + 68f
       c.drawLine(leftX, headBot, rightX, headBot, strokePaint(0.7f, Color.rgb(210, 206, 232)))

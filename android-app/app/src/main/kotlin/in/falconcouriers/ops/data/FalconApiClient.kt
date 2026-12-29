@@ -264,7 +264,7 @@ class FalconApiClient(context: Context) {
     }
     return WorkspaceSettings(
       workspaceName = s.optString("workspace_name").ifBlank { "Falcon Logistics" },
-      supportEmail = s.optString("support_email").ifBlank { "fcspmp@gmail.com" },
+      supportEmail = s.optString("support_email").ifBlank { "contact@falconlogistic.in" },
       supportPhone = s.optString("support_phone").ifBlank { "+91 9028 63 7494" },
       supportAddress = resolvedAddr,
       awbPrintCopies = s.optInt("awb_print_copies", 3).coerceIn(3, 4),

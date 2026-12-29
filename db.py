@@ -303,7 +303,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     workspace_name TEXT NOT NULL DEFAULT 'Falcon Logistics',
-    support_email TEXT NOT NULL DEFAULT 'fcspmp@gmail.com',
+    support_email TEXT NOT NULL DEFAULT 'contact@falconlogistic.in',
     support_phone TEXT NOT NULL DEFAULT '+91 9028 63 7494',
     support_address TEXT NOT NULL DEFAULT 'Kashish Pride, Spine Road, Moshi, Pune, India - 412105',
     default_branch TEXT NOT NULL DEFAULT 'Pune',
@@ -454,7 +454,7 @@ POSTGRES_SCHEMA_STATEMENTS = (
     CREATE TABLE IF NOT EXISTS settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         workspace_name TEXT NOT NULL DEFAULT 'Falcon Logistics',
-        support_email TEXT NOT NULL DEFAULT 'fcspmp@gmail.com',
+        support_email TEXT NOT NULL DEFAULT 'contact@falconlogistic.in',
         support_phone TEXT NOT NULL DEFAULT '+91 9028 63 7494',
         support_address TEXT NOT NULL DEFAULT 'Kashish Pride, Spine Road, Moshi, Pune, India - 412105',
         default_branch TEXT NOT NULL DEFAULT 'Pune',
@@ -636,14 +636,20 @@ def init_db(db_path: str | Path | None = None) -> None:
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?) ON CONFLICT (version) DO NOTHING",
                 (now,),
             )
-            row = conn.execute("SELECT id, support_address FROM settings WHERE id = 1").fetchone()
+            row = conn.execute("SELECT id, support_address, support_email FROM settings WHERE id = 1").fetchone()
             if row is None:
                 conn.execute("INSERT INTO settings (id, updated_at) VALUES (1, ?)", (now,))
-            elif "422/2217" in (row["support_address"] or ""):
-                conn.execute(
-                    "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
-                    ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
-                )
+            else:
+                if "422/2217" in (row["support_address"] or ""):
+                    conn.execute(
+                        "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
+                        ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
+                    )
+                if (row["support_email"] or "").strip().lower() in ("", "fcspmp@gmail.com"):
+                    conn.execute(
+                        "UPDATE settings SET support_email = ?, updated_at = ? WHERE id = 1",
+                        ("contact@falconlogistic.in", now),
+                    )
             conn.commit()
             return
 
@@ -676,15 +682,21 @@ def init_db(db_path: str | Path | None = None) -> None:
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)",
                 (now,),
             )
-        cur = conn.execute("SELECT id, support_address FROM settings WHERE id = 1")
+        cur = conn.execute("SELECT id, support_address, support_email FROM settings WHERE id = 1")
         row = cur.fetchone()
         if row is None:
             conn.execute("INSERT INTO settings (id, updated_at) VALUES (1, ?)", (now,))
-        elif "422/2217" in (row["support_address"] or ""):
-            conn.execute(
-                "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
-                ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
-            )
+        else:
+            if "422/2217" in (row["support_address"] or ""):
+                conn.execute(
+                    "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
+                    ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
+                )
+            if (row["support_email"] or "").strip().lower() in ("", "fcspmp@gmail.com"):
+                conn.execute(
+                    "UPDATE settings SET support_email = ?, updated_at = ? WHERE id = 1",
+                    ("contact@falconlogistic.in", now),
+                )
         conn.commit()
     finally:
         conn.close()

@@ -206,7 +206,7 @@
     const cfg = settings || {};
     const companyName = (cfg.workspace_name || "Falcon Logistics").toUpperCase();
     const supportAddress = resolveOfficeAddress(cfg);
-    const supportEmail = cfg.support_email || "fcspmp@gmail.com";
+    const supportEmail = cfg.support_email || "contact@falconlogistic.in";
     const supportPhone = cfg.support_phone || "+91 9028 63 7494";
 
     const originText = (s.consignor_city || s.branch || "Pune").toUpperCase();
@@ -270,7 +270,7 @@
         dEl("div", { className: "lr-office-line", textContent: `Office : ${supportAddress}` }),
         dEl("div", {
           className: "lr-contact-line",
-          textContent: `Mob.: ${supportPhone}   Email : ${supportEmail}   WEB : https://falconcouriers.in`,
+          textContent: `Mob.: ${supportPhone}   Email : ${supportEmail}   WEB : https://falconlogistic.in`,
         }),
       ]),
       dEl("div", { className: "lr-logo-spacer", "aria-hidden": "true" }),

@@ -351,7 +351,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if row is None:
             return {
                 "workspace_name": "Falcon Logistics",
-                "support_email": "fcspmp@gmail.com",
+                "support_email": "contact@falconlogistic.in",
                 "support_phone": "+91 9028 63 7494",
                 "support_address": "Kashish Pride, Spine Road, Moshi, Pune, India - 412105",
                 "hero_bg_opacity": 24,

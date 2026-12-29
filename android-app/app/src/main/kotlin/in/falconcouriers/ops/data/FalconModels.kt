@@ -12,7 +12,7 @@ data class UserSession(
 
 data class WorkspaceSettings(
   val workspaceName: String = "Falcon Logistics",
-  val supportEmail: String = "fcspmp@gmail.com",
+  val supportEmail: String = "contact@falconlogistic.in",
   val supportPhone: String = "+91 9028 63 7494",
   val supportAddress: String = "Kashish Pride, Spine Road, Moshi, Pune, India - 412105",
   val awbPrintCopies: Int = 3,
