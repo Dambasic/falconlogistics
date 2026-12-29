@@ -7,6 +7,7 @@ import functools
 import gzip
 import hmac
 import io
+import json
 import math
 import os
 import re
@@ -458,9 +459,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def _serialize_shipment(row: sqlite3.Row) -> dict[str, Any]:
         has_receipt = bool(row["receipt_stored_name"])
         mime = row["receipt_mime_type"] or ""
+        keys = row.keys()
+        raw_boxes = row["box_dimensions"] if "box_dimensions" in keys else "[]"
+        try:
+            box_dims = json.loads(raw_boxes) if isinstance(raw_boxes, str) and raw_boxes else []
+            if not isinstance(box_dims, list):
+                box_dims = []
+        except ValueError:
+            box_dims = []
         return {
             "id": row["id"],
             "awb": row["awb"],
+            "tracking_number": row["tracking_number"] if "tracking_number" in keys and row["tracking_number"] else "",
             "booking_date": row["booking_date"],
             "booking_type": row["booking_type"],
             "shipment_type": row["shipment_type"],
@@ -495,6 +505,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "length": row["length"],
             "width": row["width"],
             "height": row["height"],
+            "box_dimensions": box_dims,
             "risk_cover_type": row["risk_cover_type"],
             "invoice_val": row["invoice_val"],
             "other_charges": row["other_charges"],
@@ -968,8 +979,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         conn = get_db()
         row = conn.execute(
-            "SELECT * FROM shipments WHERE awb = ? AND archived_at IS NULL",
-            (cleaned_awb,),
+            "SELECT * FROM shipments WHERE (awb = ? OR (tracking_number != '' AND tracking_number = ?)) AND archived_at IS NULL",
+            (cleaned_awb, cleaned_awb),
         ).fetchone()
         if row is None:
             return jsonify({"error": f"No shipment found for AWB '{cleaned_awb}'."}), 404
@@ -1349,7 +1360,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         consignor_city, consignor_state, consignor_country, consignor_pincode,
                         receiver_name, receiver_phone, receiver_email, receiver_address,
                         receiver_city, receiver_state, receiver_country, receiver_pincode,
-                        product_name, pieces, actual_weight, length, width, height,
+                        product_name, pieces, actual_weight, length, width, height, box_dimensions, tracking_number,
                         risk_cover_type, invoice_val, other_charges, is_fuel_charge_applied,
                         invoice_no, eway_bill_no, rate, is_cod, cod_amount, internal_note,
                         receipt_stored_name, receipt_original_name, receipt_mime_type, receipt_size, receipt_uploaded_at,
@@ -1362,7 +1373,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?,
@@ -1377,7 +1388,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         data["consignor_city"], data["consignor_state"], data["consignor_country"], data["consignor_pincode"],
                         data["receiver_name"], data["receiver_phone"], data["receiver_email"], data["receiver_address"],
                         data["receiver_city"], data["receiver_state"], data["receiver_country"], data["receiver_pincode"],
-                        data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"],
+                        data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"], data["box_dimensions"], data["tracking_number"],
                         data["risk_cover_type"], data["invoice_val"], data["other_charges"], data["is_fuel_charge_applied"],
                         data["invoice_no"], data["eway_bill_no"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
                         stored_name, orig_name, mime_type, size_bytes, now if stored_name else None,
@@ -1479,7 +1490,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         consignor_city = ?, consignor_state = ?, consignor_country = ?, consignor_pincode = ?,
                         receiver_name = ?, receiver_phone = ?, receiver_email = ?, receiver_address = ?,
                         receiver_city = ?, receiver_state = ?, receiver_country = ?, receiver_pincode = ?,
-                        product_name = ?, pieces = ?, actual_weight = ?, length = ?, width = ?, height = ?,
+                        product_name = ?, pieces = ?, actual_weight = ?, length = ?, width = ?, height = ?, box_dimensions = ?, tracking_number = ?,
                         risk_cover_type = ?, invoice_val = ?, other_charges = ?, is_fuel_charge_applied = ?,
                         invoice_no = ?, eway_bill_no = ?, rate = ?, is_cod = ?, cod_amount = ?, internal_note = ?,
                         receipt_stored_name = ?, receipt_original_name = ?, receipt_mime_type = ?, receipt_size = ?, receipt_uploaded_at = ?,
@@ -1494,7 +1505,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         data["consignor_city"], data["consignor_state"], data["consignor_country"], data["consignor_pincode"],
                         data["receiver_name"], data["receiver_phone"], data["receiver_email"], data["receiver_address"],
                         data["receiver_city"], data["receiver_state"], data["receiver_country"], data["receiver_pincode"],
-                        data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"],
+                        data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"], data["box_dimensions"], data["tracking_number"],
                         data["risk_cover_type"], data["invoice_val"], data["other_charges"], data["is_fuel_charge_applied"],
                         data["invoice_no"], data["eway_bill_no"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
                         stored_name, orig_name, mime_type, size_bytes, uploaded_at,
@@ -1793,7 +1804,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         consignor_city, consignor_state, consignor_country, consignor_pincode,
                         receiver_name, receiver_phone, receiver_email, receiver_address,
                         receiver_city, receiver_state, receiver_country, receiver_pincode,
-                        product_name, pieces, actual_weight, length, width, height,
+                        product_name, pieces, actual_weight, length, width, height, box_dimensions, tracking_number,
                         risk_cover_type, invoice_val, other_charges, is_fuel_charge_applied,
                         invoice_no, eway_bill_no, rate, is_cod, cod_amount, internal_note,
                         is_sample, created_by, created_at, updated_at
@@ -1805,7 +1816,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?,
                         0, ?, ?, ?
@@ -1819,7 +1830,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         data["consignor_city"], data["consignor_state"], data["consignor_country"], data["consignor_pincode"],
                         data["receiver_name"], data["receiver_phone"], data["receiver_email"], data["receiver_address"],
                         data["receiver_city"], data["receiver_state"], data["receiver_country"], data["receiver_pincode"],
-                        data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"],
+                        data["product_name"], data["pieces"], data["actual_weight"], data["length"], data["width"], data["height"], data["box_dimensions"], data["tracking_number"],
                         data["risk_cover_type"], data["invoice_val"], data["other_charges"], data["is_fuel_charge_applied"],
                         data["invoice_no"], data["eway_bill_no"], data["rate"], data["is_cod"], data["cod_amount"], data["internal_note"],
                         user["id"] if user else None, now, now,

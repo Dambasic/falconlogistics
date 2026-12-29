@@ -627,3 +627,49 @@ def test_rbac_privilege_escalation_pagination_sqli_and_cache(client):
     gz = client.get("/", headers={"Accept-Encoding": "gzip"})
     assert gz.status_code == 200
     assert gz.headers.get("Content-Encoding") == "gzip"
+
+
+def test_multibox_dimensions_and_tracking_number(client):
+    csrf = _login_admin(client)
+    res = client.post(
+        "/api/shipments",
+        json={
+            "awb": "LR-998877",
+            "tracking_number": "TRK-554433",
+            "booking_date": "2026-12-29",
+            "booking_type": "FOD",
+            "shipment_type": "Domestic",
+            "courier_company": "Falcon",
+            "shipment_mode": "Surface",
+            "content_type": "NDOX",
+            "service_type": "Fasttrack",
+            "consignor_name": "Sender Box Co",
+            "consignor_city": "Pune",
+            "consignor_pincode": "411017",
+            "receiver_name": "Receiver Box Co",
+            "receiver_city": "Mumbai",
+            "receiver_pincode": "400001",
+            "pieces": 3,
+            "actual_weight": 18.5,
+            "rate": 1200,
+            "other_charges": 150,
+            "box_dimensions": [
+                {"length": 30, "width": 20, "height": 15},
+                {"length": 45, "width": 35, "height": 25},
+                {"length": 50, "width": 40, "height": 30},
+            ],
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 201
+    created = res.get_json()
+    assert created["awb"] == "LR-998877"
+    assert created["tracking_number"] == "TRK-554433"
+    assert len(created["box_dimensions"]) == 3
+    assert created["box_dimensions"][1]["width"] == 35
+    assert created["length"] == 30
+
+    # Lookup works by tracking_number as well as AWB
+    pub = client.get("/api/public/track/TRK-554433")
+    assert pub.status_code == 200
+    assert pub.get_json()["awb"] == "LR-998877"

@@ -104,6 +104,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import `in`.falconcouriers.ops.R
 import `in`.falconcouriers.ops.data.AppOptions
+import `in`.falconcouriers.ops.data.BoxDimension
 import `in`.falconcouriers.ops.data.CreateShipmentDraft
 import `in`.falconcouriers.ops.data.FalconApiClient
 import `in`.falconcouriers.ops.data.ShipmentDetail
@@ -1350,6 +1351,7 @@ private fun ShipmentFormDialog(
   val isEditing = existing != null
   val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
   var awb by remember { mutableStateOf(existing?.awb ?: "") }
+  var trackingNumber by remember { mutableStateOf(existing?.trackingNumber ?: "") }
   var bookingDate by remember { mutableStateOf(existing?.bookingDate ?: today) }
   var bookingType by remember { mutableStateOf(existing?.bookingType ?: (options.bookingTypes.firstOrNull() ?: "Cash")) }
   var shipmentType by remember { mutableStateOf(existing?.shipmentType ?: (options.shipmentTypes.firstOrNull() ?: "Domestic")) }
@@ -1375,6 +1377,24 @@ private fun ShipmentFormDialog(
   var receiverAddress by remember { mutableStateOf(existing?.receiverAddress ?: "") }
 
   var pieces by remember { mutableStateOf(existing?.pieces?.toString() ?: "1") }
+  val initialBoxCount = (existing?.pieces ?: 1).coerceIn(1, 50)
+  var boxRows by remember {
+    mutableStateOf(
+      List(initialBoxCount) { idx ->
+        val b = existing?.boxDimensions?.getOrNull(idx)
+          ?: if (idx == 0 && existing != null && (existing.length != null || existing.width != null || existing.height != null)) {
+            BoxDimension(existing.length, existing.width, existing.height)
+          } else {
+            null
+          }
+        Triple(
+          b?.length?.toString() ?: "",
+          b?.width?.toString() ?: "",
+          b?.height?.toString() ?: "",
+        )
+      }
+    )
+  }
   var weight by remember { mutableStateOf(existing?.actualWeight?.toString() ?: "1.0") }
   var rate by remember { mutableStateOf(existing?.rate?.toString() ?: "") }
   var isCod by remember { mutableStateOf(existing?.isCod ?: false) }
@@ -1494,6 +1514,14 @@ private fun ShipmentFormDialog(
               )
             }
           }
+          OutlinedTextField(
+            value = trackingNumber,
+            onValueChange = { trackingNumber = it.uppercase() },
+            label = { Text("Courier Tracking Number (optional)") },
+            placeholder = { Text("Defaults to LR / AWB number if blank") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
 
           HorizontalDivider(color = FalconBorder)
           Text("Sender (Consignor)", fontWeight = FontWeight.Bold, color = FalconPurple)
@@ -1518,9 +1546,86 @@ private fun ShipmentFormDialog(
           HorizontalDivider(color = FalconBorder)
           Text("Goods, Weight & Charges", fontWeight = FontWeight.Bold, color = FalconPurple)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = pieces, onValueChange = { pieces = it }, label = { Text("Pieces *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+            OutlinedTextField(
+              value = pieces,
+              onValueChange = { raw ->
+                pieces = raw
+                val n = raw.toIntOrNull()
+                if (n != null && n >= 1) {
+                  val target = n.coerceIn(1, 50)
+                  boxRows = if (boxRows.size < target) {
+                    boxRows + List(target - boxRows.size) { Triple("", "", "") }
+                  } else {
+                    boxRows.take(target)
+                  }
+                }
+              },
+              label = { Text("Pieces *") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              modifier = Modifier.weight(1f),
+            )
             OutlinedTextField(value = weight, onValueChange = { weight = it }, label = { Text("Weight (kg) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
             OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Charge (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+          }
+
+          Surface(color = FalconSurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, FalconBorder)) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Box Sizes (cm) — Size per box", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FalconPurple)
+                OutlinedButton(
+                  onClick = {
+                    if (boxRows.size < 50) {
+                      boxRows = boxRows + Triple("", "", "")
+                      pieces = boxRows.size.toString()
+                    }
+                  },
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                  Text("+ Add Box", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+              }
+              boxRows.forEachIndexed { idx, dims ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Text("B${idx + 1}", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FalconPurple, modifier = Modifier.width(24.dp))
+                  OutlinedTextField(
+                    value = dims.first,
+                    onValueChange = { v -> boxRows = boxRows.toMutableList().also { it[idx] = dims.copy(first = v) } },
+                    label = { Text("L") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedTextField(
+                    value = dims.second,
+                    onValueChange = { v -> boxRows = boxRows.toMutableList().also { it[idx] = dims.copy(second = v) } },
+                    label = { Text("W") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedTextField(
+                    value = dims.third,
+                    onValueChange = { v -> boxRows = boxRows.toMutableList().also { it[idx] = dims.copy(third = v) } },
+                    label = { Text("H") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                  )
+                  if (boxRows.size > 1) {
+                    IconButton(
+                      onClick = {
+                        boxRows = boxRows.toMutableList().also { it.removeAt(idx) }
+                        pieces = boxRows.size.toString()
+                      },
+                      modifier = Modifier.size(32.dp),
+                    ) {
+                      Icon(Icons.Default.Close, contentDescription = "Remove box", modifier = Modifier.size(16.dp))
+                    }
+                  }
+                }
+              }
+            }
           }
           OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Product / Material Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1578,6 +1683,7 @@ private fun ShipmentFormDialog(
                   onSave(
                     CreateShipmentDraft(
                       awb = awb,
+                      trackingNumber = trackingNumber,
                       bookingDate = bookingDate.ifBlank { today },
                       bookingType = bookingType,
                       shipmentType = shipmentType,
@@ -1605,6 +1711,12 @@ private fun ShipmentFormDialog(
                       productName = productName,
                       pieces = pcs,
                       actualWeight = wt,
+                      boxDimensions = boxRows.mapNotNull { (l, w, h) ->
+                        val ld = l.trim().toDoubleOrNull()
+                        val wd = w.trim().toDoubleOrNull()
+                        val hd = h.trim().toDoubleOrNull()
+                        if (ld != null || wd != null || hd != null) BoxDimension(ld, wd, hd) else null
+                      },
                       riskCoverType = riskCoverType,
                       invoiceVal = invValNum,
                       otherCharges = otherNum,

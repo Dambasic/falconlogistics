@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime
 from typing import Any
@@ -374,6 +375,7 @@ def validate_shipment_payload(
         data["risk_cover_type"] = "Company"
     data["invoice_no"] = clean_str(payload.get("invoice_no"))
     data["eway_bill_no"] = clean_str(payload.get("eway_bill_no"))
+    data["tracking_number"] = clean_str(payload.get("tracking_number")).upper()[:64]
     data["internal_note"] = clean_str(payload.get("internal_note"))
 
     try:
@@ -410,6 +412,51 @@ def validate_shipment_payload(
         except ValueError:
             errors[dim_key] = f"{label} must be a valid number."
             data[dim_key] = None
+
+    raw_boxes = payload.get("box_dimensions")
+    parsed_boxes: list[dict[str, float | None]] = []
+    if raw_boxes not in (None, "", []):
+        box_list: Any = raw_boxes
+        if isinstance(raw_boxes, str):
+            try:
+                box_list = json.loads(raw_boxes)
+            except ValueError:
+                errors["box_dimensions"] = "Box dimensions must be valid JSON."
+                box_list = []
+        if isinstance(box_list, list):
+            for idx, entry in enumerate(box_list[:200], start=1):
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    bl = parse_float(entry.get("length"))
+                    bw = parse_float(entry.get("width"))
+                    bh = parse_float(entry.get("height"))
+                except ValueError:
+                    errors["box_dimensions"] = f"Box {idx} dimensions must be valid numbers."
+                    break
+                for val in (bl, bw, bh):
+                    if val is not None and (val < 0 or val > 10000):
+                        errors["box_dimensions"] = f"Box {idx} dimensions must be between 0 and 10,000 cm."
+                        break
+                if any(v is not None for v in (bl, bw, bh)):
+                    parsed_boxes.append(
+                        {
+                            "length": round(bl, 2) if bl is not None else None,
+                            "width": round(bw, 2) if bw is not None else None,
+                            "height": round(bh, 2) if bh is not None else None,
+                        }
+                    )
+        if parsed_boxes:
+            if data["length"] is None and parsed_boxes[0]["length"] is not None:
+                data["length"] = parsed_boxes[0]["length"]
+            if data["width"] is None and parsed_boxes[0]["width"] is not None:
+                data["width"] = parsed_boxes[0]["width"]
+            if data["height"] is None and parsed_boxes[0]["height"] is not None:
+                data["height"] = parsed_boxes[0]["height"]
+    elif any(data[k] is not None for k in ("length", "width", "height")):
+        parsed_boxes.append({"length": data["length"], "width": data["width"], "height": data["height"]})
+
+    data["box_dimensions"] = json.dumps(parsed_boxes)
 
     try:
         inv_val = parse_float(payload.get("invoice_val"))

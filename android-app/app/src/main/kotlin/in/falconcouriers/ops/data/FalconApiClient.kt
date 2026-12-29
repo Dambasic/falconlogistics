@@ -360,6 +360,7 @@ class FalconApiClient(context: Context) {
 
   private fun draftToJson(draft: CreateShipmentDraft): JSONObject = JSONObject().apply {
     put("awb", draft.awb.trim())
+    put("tracking_number", draft.trackingNumber.trim())
     put("booking_date", draft.bookingDate)
     put("booking_type", draft.bookingType)
     put("shipment_type", draft.shipmentType)
@@ -387,6 +388,24 @@ class FalconApiClient(context: Context) {
     put("product_name", draft.productName.trim())
     put("pieces", draft.pieces)
     put("actual_weight", draft.actualWeight)
+    val boxesArr = JSONArray()
+    draft.boxDimensions.forEach { b ->
+      if (b.length != null || b.width != null || b.height != null) {
+        boxesArr.put(
+          JSONObject().apply {
+            if (b.length != null) put("length", b.length)
+            if (b.width != null) put("width", b.width)
+            if (b.height != null) put("height", b.height)
+          }
+        )
+      }
+    }
+    put("box_dimensions", boxesArr)
+    draft.boxDimensions.firstOrNull()?.let { first ->
+      if (first.length != null) put("length", first.length)
+      if (first.width != null) put("width", first.width)
+      if (first.height != null) put("height", first.height)
+    }
     put("risk_cover_type", draft.riskCoverType)
     if (draft.invoiceVal != null) put("invoice_val", draft.invoiceVal) else put("invoice_val", "")
     put("other_charges", draft.otherCharges)
@@ -459,10 +478,27 @@ class FalconApiClient(context: Context) {
     }
   }
 
+  private fun parseBoxDimensions(arr: JSONArray?): List<BoxDimension> {
+    if (arr == null) return emptyList()
+    return buildList {
+      for (i in 0 until arr.length()) {
+        val b = arr.optJSONObject(i) ?: continue
+        add(
+          BoxDimension(
+            length = if (b.isNull("length")) null else b.optDouble("length"),
+            width = if (b.isNull("width")) null else b.optDouble("width"),
+            height = if (b.isNull("height")) null else b.optDouble("height"),
+          )
+        )
+      }
+    }
+  }
+
   private fun parseShipmentDetail(s: JSONObject): ShipmentDetail {
     return ShipmentDetail(
       id = s.optInt("id"),
       awb = s.optString("awb"),
+      trackingNumber = s.optString("tracking_number"),
       bookingDate = s.optString("booking_date"),
       bookingType = s.optString("booking_type"),
       shipmentType = s.optString("shipment_type"),
@@ -493,6 +529,7 @@ class FalconApiClient(context: Context) {
       length = if (s.isNull("length")) null else s.optDouble("length"),
       width = if (s.isNull("width")) null else s.optDouble("width"),
       height = if (s.isNull("height")) null else s.optDouble("height"),
+      boxDimensions = parseBoxDimensions(s.optJSONArray("box_dimensions")),
       riskCoverType = s.optString("risk_cover_type", "Company"),
       invoiceVal = if (s.isNull("invoice_val")) null else s.optDouble("invoice_val"),
       otherCharges = s.optDouble("other_charges", 0.0),

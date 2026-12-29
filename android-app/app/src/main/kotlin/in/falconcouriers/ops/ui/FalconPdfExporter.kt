@@ -354,8 +354,11 @@ object FalconPdfExporter {
         else -> "CARRIER RISKS"
       }
       drawWrapped(c, riskText, col2X, upTop + 2f, col2W, tp(8.8f, bold = true), Layout.Alignment.ALIGN_CENTER)
-      drawBarcode(c, s.awb, col2X + 18f, upTop + 16f, col2W - 36f, 34f)
-      drawWrapped(c, "INSURANCE", col2X, upTop + 54f, col2W, tp(7.8f, bold = true), Layout.Alignment.ALIGN_CENTER)
+      drawBarcode(c, s.awb, col2X + 18f, upTop + 14f, col2W - 36f, 26f)
+      val lrNoText = s.awb.ifBlank { "—" }
+      val trackNoText = s.trackingNumber.ifBlank { s.awb }.ifBlank { "—" }
+      drawWrapped(c, "LR No: $lrNoText  |  Track: $trackNoText", col2X + 2f, upTop + 42f, col2W - 4f, tp(6.3f, bold = true), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "INSURANCE", col2X, upTop + 53f, col2W, tp(7.5f, bold = true), Layout.Alignment.ALIGN_CENTER)
 
       val insTop = upTop + 67f
       val insH = 74f
@@ -431,8 +434,8 @@ object FalconPdfExporter {
       drawWrapped(c, rAddr.ifBlank { "—" }, leftX, partyTop + 44f, contentW, tp(7.1f))
 
       // 4. Goods & Freight Table
-      val tblTop = partyTop + 58f
-      val tblBot = tblTop + 148f
+      val tblTop = partyTop + 56f
+      val tblBot = tblTop + 160f
       val colW = floatArrayOf(
         contentW * 0.10f,
         contentW * 0.40f,
@@ -472,26 +475,40 @@ object FalconPdfExporter {
       drawWrapped(c, wtTxt, xs[2] + 2f, tblTop + hdrH + 44f, colW[2] - 4f, tp(7.5f, bold = true), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(c, wtTxt, xs[3] + 2f, tblTop + hdrH + 44f, colW[3] - 4f, tp(7.5f, bold = true), Layout.Alignment.ALIGN_CENTER)
 
-      val dimTxt = if (s.length != null && s.width != null && s.height != null) {
+      val dimTxt = if (s.boxDimensions.isNotEmpty()) {
+        s.boxDimensions.mapIndexed { bIdx, b ->
+          val l = b.length?.let { formatCleanNum(it) } ?: "—"
+          val w = b.width?.let { formatCleanNum(it) } ?: "—"
+          val h = b.height?.let { formatCleanNum(it) } ?: "—"
+          "B${bIdx + 1}: $l×$w×$h"
+        }.joinToString(", ") + " cm"
+      } else if (s.length != null && s.width != null && s.height != null) {
         "${formatCleanNum(s.length)}×${formatCleanNum(s.width)}×${formatCleanNum(s.height)} cm"
       } else {
         "Not Applicable"
       }
       drawWrapped(c, s.productName.ifBlank { "CONSIGNMENT MATERIAL" }.uppercase(), xs[1] + 6f, tblTop + hdrH + 10f, colW[1] - 12f, tp(7.6f, bold = true), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, "${s.courierCompany} · ${s.shipmentMode} (${s.serviceType}) · Dim: $dimTxt", xs[1] + 6f, tblTop + hdrH + 22f, colW[1] - 12f, tp(6.8f), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "${s.courierCompany} · ${s.shipmentMode} (${s.serviceType}) · Dim: $dimTxt", xs[1] + 6f, tblTop + hdrH + 22f, colW[1] - 12f, tp(6.6f), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(c, "INVOICE NO. : ${s.invoiceNo.ifBlank { "—" }}\nINVOICE DATE. : ${formatDMY(s.bookingDate)}", xs[1] + 6f, tblBot - 24f, colW[1] - 12f, tp(7.1f, bold = true))
 
       val rateNum = s.rate
       val otherNum = s.otherCharges
       val totalNum = rateNum?.let { it + otherNum }
+      val isFod = s.bookingType == "FOD"
+      val codFeeStr = if (s.isCod && s.codAmount > 0) String.format(Locale.US, "%.2f", s.codAmount) else ""
+      val subTotalStr = totalNum?.let { String.format(Locale.US, "%.2f", it) } ?: ""
       val rows = listOf(
-        "" to (rateNum?.let { String.format(Locale.US, "%.2f", it) } ?: "QUOTATION"),
-        "Other / Hamali" to if (otherNum > 0) String.format(Locale.US, "%.2f", otherNum) else "",
-        "CGST%" to "",
-        "SGST%" to "",
-        "IGST%" to "",
-        "RISK CH" to if (s.isFuelChargeApplied) "Fuel Appl." else "",
-        "TOTAL" to (totalNum?.let { String.format(Locale.US, "%.2f", it) } ?: "TO BE BILLED"),
+        "Courier Charges" to (rateNum?.let { String.format(Locale.US, "%.2f", it) } ?: "QUOTATION"),
+        "Fuel Charge" to if (s.isFuelChargeApplied) "Appl." else "",
+        "Risk Coverage Charges" to "",
+        "To pay Charges" to if (otherNum > 0 && isFod) String.format(Locale.US, "%.2f", otherNum) else "",
+        "COD Charges" to codFeeStr,
+        "ODA Charges" to if (otherNum > 0 && !isFod) String.format(Locale.US, "%.2f", otherNum) else "",
+        "Sub Total" to subTotalStr,
+        "CGST" to "",
+        "SGST" to "",
+        "IGST" to "",
+        "Total" to (totalNum?.let { String.format(Locale.US, "%.2f", it) } ?: "TO BE BILLED"),
       )
       val rowH = (tblBot - (tblTop + hdrH)) / rows.size
       rows.forEachIndexed { rIdx, (rLbl, rVal) ->
@@ -499,17 +516,17 @@ object FalconPdfExporter {
         if (rIdx == rows.lastIndex) {
           c.drawRect(xs[4], ry, rightX, tblBot, hdrBg)
         }
-        if (rIdx > 0) c.drawLine(xs[4], ry, rightX, ry, strokePaint(0.9f))
+        if (rIdx > 0) c.drawLine(xs[4], ry, rightX, ry, strokePaint(0.8f))
         if (rLbl.isNotBlank()) {
-          drawWrapped(c, rLbl, xs[4] + 2f, ry + 3f, colW[4] - 4f, tp(7.1f, bold = true), Layout.Alignment.ALIGN_CENTER)
+          drawWrapped(c, rLbl, xs[4] + 2f, ry + 1.5f, colW[4] - 4f, tp(6.3f, bold = true), Layout.Alignment.ALIGN_CENTER)
         }
         if (rVal.isNotBlank()) {
-          drawWrapped(c, rVal, xs[5] + 2f, ry + 3f, colW[5] - 4f, tp(7.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
+          drawWrapped(c, rVal, xs[5] + 2f, ry + 1.5f, colW[5] - 4f, tp(6.5f, bold = true), Layout.Alignment.ALIGN_CENTER)
         }
       }
 
       // 5. Footer Strip
-      val footTop = tblBot + 8f
+      val footTop = tblBot + 5f
       val sigW = 190f
       val footLeftW = contentW - sigW - 12f
       val fColW = footLeftW / 3f

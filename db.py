@@ -425,6 +425,8 @@ CREATE TABLE IF NOT EXISTS shipments (
     length REAL NULL,
     width REAL NULL,
     height REAL NULL,
+    box_dimensions TEXT NOT NULL DEFAULT '[]',
+    tracking_number TEXT NOT NULL DEFAULT '',
     risk_cover_type TEXT NOT NULL DEFAULT 'Company',
     invoice_val REAL NULL,
     other_charges REAL NOT NULL DEFAULT 0.0,
@@ -583,6 +585,8 @@ POSTGRES_SCHEMA_STATEMENTS = (
         length DOUBLE PRECISION NULL,
         width DOUBLE PRECISION NULL,
         height DOUBLE PRECISION NULL,
+        box_dimensions TEXT NOT NULL DEFAULT '[]',
+        tracking_number TEXT NOT NULL DEFAULT '',
         risk_cover_type TEXT NOT NULL DEFAULT 'Company',
         invoice_val DOUBLE PRECISION NULL,
         other_charges DOUBLE PRECISION NOT NULL DEFAULT 0.0,
@@ -678,6 +682,8 @@ def init_db(db_path: str | Path | None = None) -> None:
             conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS hero_bg_stored_name TEXT NULL")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_number TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS box_dimensions TEXT NOT NULL DEFAULT '[]'")
+            conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS tracking_number TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check")
             conn.execute(
                 "ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('super_admin', 'admin', 'staff', 'operator', 'viewer'))"
@@ -726,6 +732,10 @@ def init_db(db_path: str | Path | None = None) -> None:
             conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_number TEXT NOT NULL DEFAULT ''")
         if "vehicle_type" not in shipment_cols:
             conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_type TEXT NOT NULL DEFAULT ''")
+        if "box_dimensions" not in shipment_cols:
+            conn.execute("ALTER TABLE shipments ADD COLUMN box_dimensions TEXT NOT NULL DEFAULT '[]'")
+        if "tracking_number" not in shipment_cols:
+            conn.execute("ALTER TABLE shipments ADD COLUMN tracking_number TEXT NOT NULL DEFAULT ''")
 
         users_ddl = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()
         if users_ddl and "super_admin" not in (users_ddl["sql"] or ""):

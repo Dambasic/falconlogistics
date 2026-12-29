@@ -1565,6 +1565,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     summary.appendChild(
       el("div", { className: "track-meta-grid" }, [
+        el("div", {}, [el("span", { className: "meta-label", textContent: "LR / AWB & Tracking" }), el("span", { className: "meta-value awb-mono", textContent: s.tracking_number && s.tracking_number !== s.awb ? `${s.awb} · Track: ${s.tracking_number}` : s.awb })]),
         el("div", {}, [el("span", { className: "meta-label", textContent: "Pieces & Weight" }), el("span", { className: "meta-value", textContent: `${s.pieces} pc(s) · ${s.actual_weight} kg` })]),
         el("div", {}, [el("span", { className: "meta-label", textContent: "Charge" }), el("span", { className: "meta-value", textContent: formatMoney(s.rate) })]),
         el("div", {}, [el("span", { className: "meta-label", textContent: "COD" }), el("span", { className: "meta-value", textContent: s.is_cod ? formatMoney(s.cod_amount) : "No" })]),
@@ -1581,6 +1582,25 @@ document.addEventListener("DOMContentLoaded", () => {
         ]),
       ])
     );
+
+    const detailBoxes = Array.isArray(s.box_dimensions) && s.box_dimensions.length
+      ? s.box_dimensions
+      : s.length || s.width || s.height
+      ? [{ length: s.length, width: s.width, height: s.height }]
+      : [];
+    if (detailBoxes.length) {
+      summary.appendChild(
+        el("div", { className: "panel", style: "background:var(--bg-surface);padding:0.7rem 0.9rem;margin-top:0.65rem;" }, [
+          el("strong", { style: "font-size:0.85rem;color:var(--falcon-purple);", textContent: "Box Sizes (L × W × H cm)" }),
+          el("p", {
+            style: "margin:0.25rem 0 0;font-size:0.86rem;color:var(--ink-secondary);",
+            textContent: detailBoxes
+              .map((b, i) => `Box ${i + 1}: ${b.length ?? "—"} × ${b.width ?? "—"} × ${b.height ?? "—"} cm`)
+              .join("   |   "),
+          }),
+        ])
+      );
+    }
 
     if (s.internal_note) {
       summary.appendChild(el("div", { className: "alert alert-info", textContent: `Internal note: ${s.internal_note}` }));
@@ -2152,6 +2172,77 @@ document.addEventListener("DOMContentLoaded", () => {
   const sfReceipt = document.getElementById("sf-receipt");
   const sfAdvToggle = document.getElementById("sf-advanced-toggle");
   const sfAdvSection = document.getElementById("sf-advanced-section");
+  const sfPiecesInput = document.getElementById("sf-pieces");
+  const sfBoxesList = document.getElementById("sf-boxes-list");
+  let sfBoxRows = [{ length: "", width: "", height: "" }];
+
+  function syncBoxesToDom() {
+    if (!sfBoxesList) return;
+    sfBoxesList.replaceChildren();
+    sfBoxRows.forEach((box, idx) => {
+      const rowEl = el("div", { className: "box-dim-row" });
+      rowEl.appendChild(el("span", { className: "box-dim-badge", textContent: `Box ${idx + 1}` }));
+
+      [["length", "L (cm)"], ["width", "W (cm)"], ["height", "H (cm)"]].forEach(([key, ph]) => {
+        const inp = el("input", {
+          type: "number",
+          min: "0",
+          step: "0.1",
+          placeholder: ph,
+          "aria-label": `Box ${idx + 1} ${ph}`,
+          value: box[key] ?? "",
+        });
+        inp.addEventListener("input", () => {
+          sfBoxRows[idx][key] = inp.value;
+        });
+        rowEl.appendChild(inp);
+      });
+
+      const remBtn = el("button", {
+        type: "button",
+        className: "btn btn-ghost btn-sm",
+        textContent: "×",
+        "aria-label": `Remove Box ${idx + 1}`,
+        disabled: sfBoxRows.length <= 1,
+      });
+      remBtn.addEventListener("click", () => {
+        if (sfBoxRows.length <= 1) return;
+        sfBoxRows.splice(idx, 1);
+        sfPiecesInput.value = String(sfBoxRows.length);
+        syncBoxesToDom();
+      });
+      rowEl.appendChild(remBtn);
+      sfBoxesList.appendChild(rowEl);
+    });
+  }
+
+  function resizeBoxRowsToCount(count) {
+    const target = Math.max(1, Math.min(50, Math.round(Number(count) || 1)));
+    while (sfBoxRows.length < target) {
+      sfBoxRows.push({ length: "", width: "", height: "" });
+    }
+    if (sfBoxRows.length > target) {
+      sfBoxRows.length = target;
+    }
+    syncBoxesToDom();
+  }
+
+  sfPiecesInput.addEventListener("input", () => {
+    const n = Number(sfPiecesInput.value);
+    if (Number.isInteger(n) && n >= 1) {
+      resizeBoxRowsToCount(n);
+    }
+  });
+
+  document.getElementById("sf-add-box-btn").addEventListener("click", () => {
+    if (sfBoxRows.length >= 50) {
+      showToast("Up to 50 individual box dimension rows supported.", "error");
+      return;
+    }
+    sfBoxRows.push({ length: "", width: "", height: "" });
+    sfPiecesInput.value = String(sfBoxRows.length);
+    syncBoxesToDom();
+  });
 
   function syncBookingTypeAndCodUI() {
     const isQuote = sfBookingType.value === "Credit with quotation";
@@ -2246,6 +2337,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("sf-service-type").value = existing ? existing.service_type : defs.default_service || "Fasttrack";
     document.getElementById("sf-vehicle-number").value = existing ? existing.vehicle_number || "" : "";
     document.getElementById("sf-vehicle-type").value = existing ? existing.vehicle_type || "" : "";
+    document.getElementById("sf-tracking-number").value = existing ? existing.tracking_number || "" : "";
     document.getElementById("sf-status").value = existing ? existing.status : "Booked";
     document.getElementById("sf-delivery-date").value = existing ? existing.delivery_date || "" : "";
     document.getElementById("sf-branch").value = existing ? existing.branch : defs.default_branch || "Pune";
@@ -2275,13 +2367,27 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("sf-cod-amount").value = existing && existing.cod_amount ? existing.cod_amount : "";
     document.getElementById("sf-internal-note").value = existing ? existing.internal_note : "";
 
+    // Multi-box dimensions
+    const initCount = Math.max(1, Math.min(50, Number(existing ? existing.pieces : 1) || 1));
+    const existingBoxes = existing && Array.isArray(existing.box_dimensions) && existing.box_dimensions.length
+      ? existing.box_dimensions
+      : existing && (existing.length !== null || existing.width !== null || existing.height !== null)
+      ? [{ length: existing.length, width: existing.width, height: existing.height }]
+      : [];
+    sfBoxRows = Array.from({ length: initCount }, (_, idx) => {
+      const b = existingBoxes[idx];
+      return {
+        length: b && b.length !== null && b.length !== undefined ? String(b.length) : "",
+        width: b && b.width !== null && b.width !== undefined ? String(b.width) : "",
+        height: b && b.height !== null && b.height !== undefined ? String(b.height) : "",
+      };
+    });
+    syncBoxesToDom();
+
     // Advanced
     document.getElementById("sf-product-name").value = existing ? existing.product_name : "";
     document.getElementById("sf-risk-cover").value = existing ? existing.risk_cover_type : "Company";
     document.getElementById("sf-invoice-val").value = existing && existing.invoice_val !== null ? existing.invoice_val : "";
-    document.getElementById("sf-length").value = existing && existing.length !== null ? existing.length : "";
-    document.getElementById("sf-width").value = existing && existing.width !== null ? existing.width : "";
-    document.getElementById("sf-height").value = existing && existing.height !== null ? existing.height : "";
     document.getElementById("sf-other-charges").value = existing ? existing.other_charges : 0;
     document.getElementById("sf-invoice-no").value = existing ? existing.invoice_no : "";
     document.getElementById("sf-eway-bill").value = existing ? existing.eway_bill_no : "";
@@ -2324,6 +2430,19 @@ document.addEventListener("DOMContentLoaded", () => {
     const fd = new FormData(shipmentForm);
     fd.set("is_cod", sfIsCod.checked ? "1" : "0");
     fd.set("is_fuel_charge_applied", document.getElementById("sf-fuel-charge").checked ? "1" : "0");
+    const nonEmptyBoxes = sfBoxRows
+      .filter((b) => String(b.length).trim() !== "" || String(b.width).trim() !== "" || String(b.height).trim() !== "")
+      .map((b) => ({
+        length: String(b.length).trim() === "" ? null : b.length,
+        width: String(b.width).trim() === "" ? null : b.width,
+        height: String(b.height).trim() === "" ? null : b.height,
+      }));
+    fd.set("box_dimensions", JSON.stringify(nonEmptyBoxes));
+    if (nonEmptyBoxes.length) {
+      if (nonEmptyBoxes[0].length !== null) fd.set("length", nonEmptyBoxes[0].length);
+      if (nonEmptyBoxes[0].width !== null) fd.set("width", nonEmptyBoxes[0].width);
+      if (nonEmptyBoxes[0].height !== null) fd.set("height", nonEmptyBoxes[0].height);
+    }
     if (!sfReceipt.files || !sfReceipt.files[0]) {
       fd.delete("receipt");
     }

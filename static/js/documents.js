@@ -215,10 +215,17 @@
     const pieces = Math.max(1, Number(s.pieces || 1));
     const pkgLabel = `${pieces} ${s.content_type === "DOX" ? "DOX" : "BOX"}`;
     const actualWtText = `${formatNumberClean(s.actual_weight) || "0"} kg`;
-    const dimText =
-      s.length && s.width && s.height
-        ? `${formatNumberClean(s.length)}×${formatNumberClean(s.width)}×${formatNumberClean(s.height)} cm`
-        : "Not Applicable";
+    const boxDims = Array.isArray(s.box_dimensions) ? s.box_dimensions : [];
+    const dimText = boxDims.length
+      ? boxDims
+          .map((b, i) => {
+            const parts = [b.length, b.width, b.height].map((v) => formatNumberClean(v) || "—");
+            return `B${i + 1}: ${parts.join("×")}`;
+          })
+          .join(", ") + " cm"
+      : s.length && s.width && s.height
+      ? `${formatNumberClean(s.length)}×${formatNumberClean(s.width)}×${formatNumberClean(s.height)} cm`
+      : "Not Applicable";
 
     const consignorAddr = [
       s.consignor_address,
@@ -302,10 +309,16 @@
       ]),
     ]);
 
+    const lrNo = s.awb || "—";
+    const trackingNo = s.tracking_number || s.awb || "—";
     const upperMid = dEl("div", { className: "lr-upper-mid" }, [
       dEl("div", { className: "lr-risk-title", textContent: riskHeading }),
       dEl("div", { className: "lr-barcode-wrap" }, [
-        renderCode128Svg(s.awb || "", { height: 38, className: "lr-barcode-svg" }),
+        renderCode128Svg(s.awb || "", { height: 34, className: "lr-barcode-svg" }),
+        dEl("div", { className: "lr-barcode-meta" }, [
+          dEl("span", { textContent: `LR No: ${lrNo}` }),
+          dEl("span", { textContent: `Tracking No: ${trackingNo}` }),
+        ]),
       ]),
       dEl("div", { className: "lr-ins-heading", textContent: "INSURANCE" }),
       dEl("div", { className: "lr-insurance-box" }, [
@@ -384,15 +397,22 @@
       ]),
     ]);
 
-    // Goods, Weight, Rate & Freight Table
+    // Goods, Weight, Rate & Freight Table (aligned with physical docket rows)
+    const isFod = s.booking_type === "FOD";
+    const codNum = s.is_cod && Number(s.cod_amount || 0) > 0 ? Number(s.cod_amount) : 0;
+    const subTotalText = totalNum !== null ? formatDecMoney(totalNum) : "";
     const rateRows = [
-      { label: "", val: freightHeadText, isTop: true },
-      { label: "Other / Hamali", val: otherNum > 0 ? formatDecMoney(otherNum) : "" },
-      { label: "CGST%", val: "" },
-      { label: "SGST%", val: "" },
-      { label: "IGST%", val: "" },
-      { label: "RISK CH", val: s.is_fuel_charge_applied ? "Fuel Appl." : "" },
-      { label: "TOTAL", val: totalFreightText, isTotal: true },
+      { label: "Courier Charges", val: freightHeadText },
+      { label: "Fuel Charge", val: s.is_fuel_charge_applied ? "Appl." : "" },
+      { label: "Risk Coverage Charges", val: "" },
+      { label: "To pay Charges", val: otherNum > 0 && isFod ? formatDecMoney(otherNum) : "" },
+      { label: "COD Charges", val: codNum > 0 ? formatDecMoney(codNum) : "" },
+      { label: "ODA Charges", val: otherNum > 0 && !isFod ? formatDecMoney(otherNum) : "" },
+      { label: "Sub Total", val: subTotalText, isSubtotal: true },
+      { label: "CGST", val: "" },
+      { label: "SGST", val: "" },
+      { label: "IGST", val: "" },
+      { label: "Total", val: totalFreightText, isTotal: true },
     ];
 
     const thead = dEl("thead", {}, [
@@ -436,13 +456,13 @@
       }
       tr.appendChild(
         dEl("td", {
-          className: `lr-td-rate-lbl${rr.isTotal ? " is-total" : ""}${rr.isTop ? " is-top-empty" : ""}`,
+          className: `lr-td-rate-lbl${rr.isTotal ? " is-total" : ""}${rr.isSubtotal ? " is-subtotal" : ""}`,
           textContent: rr.label,
         })
       );
       tr.appendChild(
         dEl("td", {
-          className: `lr-td-freight-val${rr.isTotal ? " is-total" : ""}`,
+          className: `lr-td-freight-val${rr.isTotal ? " is-total" : ""}${rr.isSubtotal ? " is-subtotal" : ""}`,
           textContent: rr.val,
         })
       );

@@ -696,7 +696,7 @@
           </div>
         </div>
 
-        <div class="form-grid-2">
+        <div class="form-grid-3">
           <div class="field">
             <label for="sf-vehicle-number">Vehicle / Truck number</label>
             <input type="text" id="sf-vehicle-number" name="vehicle_number" placeholder="e.g. MH12AB1234" class="awb-mono">
@@ -706,6 +706,11 @@
             <label for="sf-vehicle-type">Vehicle type</label>
             <select id="sf-vehicle-type" name="vehicle_type"></select>
             <span class="field-error" data-error-for="vehicle_type" hidden></span>
+          </div>
+          <div class="field">
+            <label for="sf-tracking-number">Courier tracking number</label>
+            <input type="text" id="sf-tracking-number" name="tracking_number" placeholder="Optional (defaults to LR No)" class="awb-mono">
+            <span class="field-error" data-error-for="tracking_number" hidden></span>
           </div>
         </div>
 
@@ -814,7 +819,7 @@
         <div class="form-section-title">Package, Charge &amp; COD</div>
         <div class="form-grid-3">
           <div class="field">
-            <label for="sf-pieces">Pieces <span class="req-mark">*</span></label>
+            <label for="sf-pieces">Pieces / Boxes <span class="req-mark">*</span></label>
             <input type="number" id="sf-pieces" name="pieces" min="1" step="1" value="1" required>
             <span class="field-error" data-error-for="pieces" hidden></span>
           </div>
@@ -828,6 +833,18 @@
             <input type="number" id="sf-rate" name="rate" min="0" step="0.01">
             <span class="field-error" data-error-for="rate" hidden></span>
           </div>
+        </div>
+
+        <div class="box-dims-panel">
+          <div class="box-dims-head">
+            <div>
+              <strong style="font-size: 0.92rem; color: var(--falcon-purple);">Box Dimensions (cm) — Size per box</strong>
+              <span class="field-hint" style="display: block;">Changing Pieces or clicking Add box creates individual L &times; W &times; H inputs for each box.</span>
+            </div>
+            <button type="button" id="sf-add-box-btn" class="btn btn-secondary btn-sm">+ Add box</button>
+          </div>
+          <div id="sf-boxes-list" class="box-dims-list"></div>
+          <span class="field-error" data-error-for="box_dimensions" hidden></span>
         </div>
 
         <div class="form-grid-3" style="align-items: end;">
@@ -895,20 +912,6 @@
               <div class="field">
                 <label for="sf-invoice-val">Invoice value (₹)</label>
                 <input type="number" id="sf-invoice-val" name="invoice_val" min="0" step="0.01">
-              </div>
-            </div>
-            <div class="form-grid-3">
-              <div class="field">
-                <label for="sf-length">Length (cm)</label>
-                <input type="number" id="sf-length" name="length" min="0" step="0.1">
-              </div>
-              <div class="field">
-                <label for="sf-width">Width (cm)</label>
-                <input type="number" id="sf-width" name="width" min="0" step="0.1">
-              </div>
-              <div class="field">
-                <label for="sf-height">Height (cm)</label>
-                <input type="number" id="sf-height" name="height" min="0" step="0.1">
               </div>
             </div>
             <div class="form-grid-3">

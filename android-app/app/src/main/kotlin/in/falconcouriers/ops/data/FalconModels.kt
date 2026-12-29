@@ -40,9 +40,16 @@ data class StatusEvent(
   val eventAt: String,
 )
 
+data class BoxDimension(
+  val length: Double? = null,
+  val width: Double? = null,
+  val height: Double? = null,
+)
+
 data class ShipmentDetail(
   val id: Int,
   val awb: String,
+  val trackingNumber: String = "",
   val bookingDate: String,
   val bookingType: String,
   val shipmentType: String,
@@ -73,6 +80,7 @@ data class ShipmentDetail(
   val length: Double?,
   val width: Double?,
   val height: Double?,
+  val boxDimensions: List<BoxDimension> = emptyList(),
   val riskCoverType: String,
   val invoiceVal: Double?,
   val otherCharges: Double,
@@ -139,6 +147,7 @@ data class AppOptions(
 
 data class CreateShipmentDraft(
   val awb: String,
+  val trackingNumber: String = "",
   val bookingDate: String,
   val bookingType: String,
   val shipmentType: String,
@@ -166,6 +175,7 @@ data class CreateShipmentDraft(
   val productName: String,
   val pieces: Int,
   val actualWeight: Double,
+  val boxDimensions: List<BoxDimension> = emptyList(),
   val riskCoverType: String,
   val invoiceVal: Double?,
   val otherCharges: Double,
