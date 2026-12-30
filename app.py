@@ -70,6 +70,7 @@ from db import (
     utc_now_iso,
 )
 from excel_import import parse_and_preview_workbook
+from receipt_parser import parse_receipt_text
 from pdf_export import (
     generate_invoice_pdf_bytes,
     generate_invoices_zip_bytes,
@@ -306,14 +307,23 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "max-age=31536000; includeSubDomains; preload",
             )
 
+        is_app_route = (
+            request.path == "/app"
+            or request.path.startswith("/app/")
+            or request.path.startswith("/static/js/vendor/tesseract/")
+        )
+        script_src = "script-src 'self' 'wasm-unsafe-eval'; " if is_app_route else "script-src 'self'; "
+        worker_src = "worker-src 'self' blob:; " if is_app_route else "worker-src 'self'; "
+        connect_src = "connect-src 'self' blob: data:; " if is_app_route else "connect-src 'self'; "
         csp = (
             "default-src 'self'; "
             "img-src 'self' data: blob:; "
             "style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; "
-            "font-src 'self'; "
-            "connect-src 'self'; "
-            "object-src 'none'; "
+            + script_src
+            + worker_src
+            + "font-src 'self'; "
+            + connect_src
+            + "object-src 'none'; "
             "base-uri 'self'; "
             "form-action 'self'; "
             "frame-ancestors 'self';"
@@ -2071,6 +2081,26 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         _delete_receipt_on_disk(stored_receipt)
         _invalidate_shipment_caches(existing["awb"])
         return jsonify({"ok": True, "deleted_id": shipment_id, "awb": existing["awb"]}), 200
+
+    @app.post("/api/shipments/parse-receipt")
+    @role_required("admin", "operator")
+    def parse_shipment_receipt() -> tuple[Response, int]:
+        """Parse OCR text & optional barcode value from a scanned receipt into shipment form fields."""
+        payload = request.get_json(silent=True) or {}
+        ocr_text = str(payload.get("ocr_text") or "")
+        barcode_value = str(payload.get("barcode_value") or "")
+        if not clean_str(ocr_text) and not clean_str(barcode_value):
+            return jsonify({"error": "No receipt text or barcode could be read from the image."}), 400
+
+        conn = get_db()
+        settings_row = conn.execute("SELECT default_branch FROM settings WHERE id = 1").fetchone()
+        default_branch = settings_row["default_branch"] if settings_row else "Pune"
+        parsed = parse_receipt_text(
+            ocr_text[:12000],
+            barcode_value=barcode_value[:120],
+            default_branch=default_branch,
+        )
+        return jsonify(parsed), 200
 
     # ---------- Bulk Excel Import ----------
 

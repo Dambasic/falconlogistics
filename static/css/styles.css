@@ -5446,3 +5446,85 @@ dialog#shipment-form-dialog {
     flex: 1 1 auto;
   }
 }
+
+/* Quick Receipt Auto-Fill (OCR + Barcode Camera / Upload) */
+.sf-receipt-scan-card {
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px dashed rgba(56, 48, 128, 0.35);
+  background: linear-gradient(135deg, rgba(56, 48, 128, 0.04), rgba(251, 150, 98, 0.07));
+}
+
+.sf-receipt-scan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.sf-receipt-scan-hint {
+  margin: 0.2rem 0 0;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.sf-receipt-scan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sf-receipt-attach-check {
+  margin-top: 0.6rem;
+  font-size: 0.84rem;
+}
+
+.sf-receipt-cam-wrap {
+  margin-top: 0.8rem;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #0f172a;
+  border: 1px solid rgba(56, 48, 128, 0.3);
+}
+
+.sf-receipt-cam-wrap video {
+  display: block;
+  width: 100%;
+  max-height: 300px;
+  object-fit: cover;
+}
+
+.sf-receipt-cam-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  background: #ffffff;
+}
+
+.sf-receipt-scan-status {
+  margin-top: 0.7rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.sf-receipt-scan-status.is-info {
+  background: rgba(56, 48, 128, 0.09);
+  color: var(--falcon-purple);
+}
+
+.sf-receipt-scan-status.is-success {
+  background: #ecfdf5;
+  color: #15803d;
+}
+
+.sf-receipt-scan-status.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+}

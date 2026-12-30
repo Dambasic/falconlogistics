@@ -890,3 +890,80 @@ def test_multiple_invoices_parcels_pdf_zip_and_validation(client):
     assert len(upd["invoices"]) == 2
     assert len(upd["parcels"]) == 2
 
+
+def test_parse_shipment_receipt_endpoint(client) -> None:
+    # Unauthenticated with a session CSRF token must still be rejected with 401
+    pub_csrf = _get_csrf(client)
+    unauth = client.post(
+        "/api/shipments/parse-receipt",
+        json={"ocr_text": "LR No: FLC-999111"},
+        headers={"X-CSRF-Token": pub_csrf},
+    )
+    assert unauth.status_code == 401
+
+    csrf = _login_admin(client)
+
+    # CSRF must be enforced
+    no_csrf = client.post("/api/shipments/parse-receipt", json={"ocr_text": "LR No: FLC-999111"})
+    assert no_csrf.status_code == 403
+
+    # Full OCR + barcode parse test
+    sample_ocr = """FALCON LOGISTICS
+TRUCK NO : GJO6BY7724
+Vehicle Type : Pickup
+LR No: FLC-456313596 Tracking No: FLC-456313596
+DATE : 30-12-2026
+FROM : PUNE
+TO : COIMBATORE
+CONSIGNOR NAME & ADDRESS : ATLAS COPCO INDIA LTD ABDUL QADIR ATTAR
+KWT PIMPRI PUNE 411019, PUNE, Maharashtra, 411019 · Mob: 9819419974
+Dispatch From : Pune
+CONSIGNEE NAME & ADDRESS : TRIDENT PENUMATICS PVT LTD
+2 ND CROSS ROAD COIMBATORE, COIMBATORE, TAMILNADU, 641201 · Mob: 9766600480
+1 BOX CONSIGNMENT MATERIAL 5 kg Courier Charges 4000.00
+Falcon Air (Fasttrack) Dim: B1: 50x35x10 cm
+INVOICE NO. : DC-261229-7374
+COURIER : Falcon (Air)
+CONTENT : NDOX SERVICE : Fasttrack
+E-WAY BILL NO : 282360051816
+Basis Of Booking : CASH
+VALUE : Rs. 88500
+"""
+    res = client.post(
+        "/api/shipments/parse-receipt",
+        json={"ocr_text": sample_ocr, "barcode_value": "FLC-456313596"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res.status_code == 200
+    data = res.get_json()
+    ext = data["extracted"]
+    assert data["filled_count"] >= 20
+    assert ext["awb"] == "FLC-456313596"
+    assert ext["vehicle_number"] == "GJ06BY7724"
+    assert ext["vehicle_type"] == "Pickup"
+    assert ext["booking_date"] == "2026-12-30"
+    assert ext["shipment_mode"] == "Air"
+    assert ext["service_type"] == "Fasttrack"
+    assert ext["booking_type"] == "Cash"
+    assert ext["consignor_name"].startswith("ATLAS COPCO")
+    assert ext["consignor_pincode"] == "411019"
+    assert ext["receiver_name"].startswith("TRIDENT")
+    assert ext["receiver_pincode"] == "641201"
+    assert ext["rate"] == 4000.0
+    assert ext["invoices"][0]["invoice_number"] == "DC-261229-7374"
+    assert ext["invoices"][0]["invoice_amount"] == 88500.0
+    assert ext["invoices"][0]["eway_bills"] == ["282360051816"]
+    assert ext["parcels"][0]["length"] == 50.0
+    assert ext["parcels"][0]["width"] == 35.0
+    assert ext["parcels"][0]["height"] == 10.0
+    assert ext["parcels"][0]["weight_per_box"] == 5.0
+    assert ext["parcels"][0]["box_count"] == 1
+
+    # CSP on /app allows local WASM + worker without blocking offline Tesseract
+    app_page = client.get("/app")
+    assert app_page.status_code == 200
+    csp = app_page.headers.get("Content-Security-Policy", "")
+    assert "'wasm-unsafe-eval'" in csp
+    assert "worker-src 'self' blob:" in csp
+
+

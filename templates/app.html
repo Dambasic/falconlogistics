@@ -7,7 +7,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Operations Workspace | Falcon Logistics</title>
   <link rel="icon" type="image/png" href="/static/falcon-logo-sm.png">
-  <link rel="stylesheet" href="/static/css/styles.min.css?v=27">
+  <link rel="stylesheet" href="/static/css/styles.min.css?v=28">
 </head>
 <body>
   <a href="#ops-main" class="skip-link visually-hidden">Skip to workspace content</a>
@@ -653,6 +653,33 @@
       <div class="dialog-body">
         <div id="shipment-form-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
 
+        <div id="sf-receipt-scan-card" class="sf-receipt-scan-card">
+          <div class="sf-receipt-scan-head">
+            <div>
+              <strong>Quick Receipt Auto-Fill</strong>
+              <p class="sf-receipt-scan-hint">Scan a printed receipt / Bill-T with your camera or upload a photo to auto-fill all fields below.</p>
+            </div>
+            <div class="sf-receipt-scan-actions">
+              <button type="button" id="sf-scan-receipt-cam-btn" class="btn btn-primary btn-sm">Scan Receipt (Camera)</button>
+              <button type="button" id="sf-scan-receipt-upload-btn" class="btn btn-secondary btn-sm">Upload Receipt Photo</button>
+              <input type="file" id="sf-scan-receipt-file" accept="image/*" hidden>
+              <input type="file" id="sf-scan-receipt-mobile-cam" accept="image/*" capture="environment" hidden>
+            </div>
+          </div>
+          <label class="checkbox-field sf-receipt-attach-check">
+            <input type="checkbox" id="sf-scan-attach-receipt" checked>
+            <span>Also attach scanned photo as customer-visible receipt</span>
+          </label>
+          <div id="sf-receipt-cam-wrap" class="sf-receipt-cam-wrap" hidden>
+            <video id="sf-receipt-cam-video" playsinline autoplay muted></video>
+            <div class="sf-receipt-cam-actions">
+              <button type="button" id="sf-receipt-cam-capture" class="btn btn-accent">Capture &amp; Scan Receipt</button>
+              <button type="button" id="sf-receipt-cam-close" class="btn btn-ghost btn-sm">Cancel Camera</button>
+            </div>
+          </div>
+          <div id="sf-receipt-scan-status" class="sf-receipt-scan-status" role="status" aria-live="polite" hidden></div>
+        </div>
+
         <div class="form-grid-3">
           <div class="field">
             <label for="sf-awb">AWB number <span class="req-mark">*</span></label>
@@ -1194,6 +1221,6 @@
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
   <script src="/static/js/stepper.min.js?v=6" defer></script>
-  <script src="/static/js/app.min.js?v=25" defer></script>
+  <script src="/static/js/app.min.js?v=27" defer></script>
 </body>
 </html>

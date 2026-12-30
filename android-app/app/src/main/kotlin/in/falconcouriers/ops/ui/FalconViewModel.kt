@@ -347,7 +347,12 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
     _ui.update { it.copy(showCreateSheet = false, editingShipment = null) }
   }
 
-  fun saveShipment(editingId: Int?, draft: CreateShipmentDraft) {
+  fun saveShipment(
+    editingId: Int?,
+    draft: CreateShipmentDraft,
+    receiptUri: Uri? = null,
+    receiptContext: Context? = null,
+  ) {
     viewModelScope.launch {
       try {
         val saved = if (editingId != null) {
@@ -369,7 +374,11 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
             toastMessage = "$verb ${saved.awb} (${saved.totalBoxes} boxes · ${saved.totalWeight} kg)",
           )
         }
-        refreshWorkspaceData(silent = true)
+        if (receiptUri != null && receiptContext != null) {
+          uploadReceiptFromUri(saved.id, receiptUri, receiptContext)
+        } else {
+          refreshWorkspaceData(silent = true)
+        }
       } catch (e: Exception) {
         showToast(e.message ?: "Could not save shipment")
       }

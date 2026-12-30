@@ -179,6 +179,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Fallback click-outside dismiss only for non-form info dialogs; form dialogs stay safe from accidental loss
   document.getElementById("scan-dialog").addEventListener("close", stopCamera);
+  document.getElementById("shipment-form-dialog").addEventListener("close", () => {
+    if (typeof stopReceiptCamera === "function") stopReceiptCamera();
+  });
 
   // ---------- Auth & Navigation ----------
 
@@ -2361,6 +2364,381 @@ document.addEventListener("DOMContentLoaded", () => {
   const sfInvoicesList = document.getElementById("sf-invoices-list");
   const sfParcelsList = document.getElementById("sf-parcels-list");
 
+  const sfScanReceiptCamBtn = document.getElementById("sf-scan-receipt-cam-btn");
+  const sfScanReceiptUploadBtn = document.getElementById("sf-scan-receipt-upload-btn");
+  const sfScanReceiptFile = document.getElementById("sf-scan-receipt-file");
+  const sfScanReceiptMobileCam = document.getElementById("sf-scan-receipt-mobile-cam");
+  const sfScanAttachReceipt = document.getElementById("sf-scan-attach-receipt");
+  const sfReceiptCamWrap = document.getElementById("sf-receipt-cam-wrap");
+  const sfReceiptCamVideo = document.getElementById("sf-receipt-cam-video");
+  const sfReceiptCamCapture = document.getElementById("sf-receipt-cam-capture");
+  const sfReceiptCamClose = document.getElementById("sf-receipt-cam-close");
+  const sfReceiptScanStatus = document.getElementById("sf-receipt-scan-status");
+
+  let tesseractLoadPromise = null;
+  let tesseractWorkerPromise = null;
+  let receiptCamStream = null;
+  let isScanningReceipt = false;
+
+  function setReceiptScanStatus(msg, tone = "info") {
+    if (!sfReceiptScanStatus) return;
+    if (!msg) {
+      sfReceiptScanStatus.hidden = true;
+      sfReceiptScanStatus.textContent = "";
+      sfReceiptScanStatus.className = "sf-receipt-scan-status";
+      return;
+    }
+    sfReceiptScanStatus.hidden = false;
+    sfReceiptScanStatus.textContent = msg;
+    sfReceiptScanStatus.className = `sf-receipt-scan-status is-${tone}`;
+  }
+
+  function stopReceiptCamera() {
+    if (receiptCamStream) {
+      receiptCamStream.getTracks().forEach((t) => t.stop());
+      receiptCamStream = null;
+    }
+    if (sfReceiptCamVideo) {
+      sfReceiptCamVideo.srcObject = null;
+    }
+    if (sfReceiptCamWrap) {
+      sfReceiptCamWrap.hidden = true;
+    }
+  }
+
+  function ensureTesseractLoaded() {
+    if (window.Tesseract && typeof window.Tesseract.createWorker === "function") {
+      return Promise.resolve(true);
+    }
+    if (tesseractLoadPromise) return tesseractLoadPromise;
+    tesseractLoadPromise = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "/static/js/vendor/tesseract/tesseract.min.js?v=1";
+      s.async = true;
+      s.onload = () => resolve(Boolean(window.Tesseract && typeof window.Tesseract.createWorker === "function"));
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+    return tesseractLoadPromise;
+  }
+
+  async function getReceiptOcrWorker() {
+    if (tesseractWorkerPromise) return tesseractWorkerPromise;
+    const loaded = await ensureTesseractLoaded();
+    if (!loaded) {
+      throw new Error("Unable to load the offline receipt scanner library.");
+    }
+    const base = `${window.location.origin}/static/js/vendor/tesseract`;
+    tesseractWorkerPromise = window.Tesseract.createWorker("eng", 1, {
+      workerPath: `${base}/worker.min.js`,
+      corePath: `${base}/tesseract-core-lstm.js`,
+      langPath: base,
+      workerBlobURL: false,
+      gzip: true,
+      errorHandler: (err) => {
+        tesseractWorkerPromise = null;
+        if (window.console && typeof window.console.error === "function") {
+          window.console.error("Receipt OCR worker error:", err);
+        }
+      },
+    }).catch((err) => {
+      tesseractWorkerPromise = null;
+      throw err;
+    });
+    return tesseractWorkerPromise;
+  }
+
+  async function drawSourceToReceiptCanvas(source) {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    let srcW = 0;
+    let srcH = 0;
+    let cleanupUrl = null;
+    let drawable = source;
+
+    if (source instanceof HTMLVideoElement) {
+      srcW = source.videoWidth || 1280;
+      srcH = source.videoHeight || 720;
+    } else if (source instanceof Blob) {
+      cleanupUrl = URL.createObjectURL(source);
+      drawable = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Could not decode the selected receipt image."));
+        img.src = cleanupUrl;
+      });
+      srcW = drawable.naturalWidth || drawable.width || 1280;
+      srcH = drawable.naturalHeight || drawable.height || 720;
+    } else {
+      throw new Error("Unsupported image source for receipt scan.");
+    }
+
+    try {
+      const maxDim = 2000;
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH, 1));
+      canvas.width = Math.max(1, Math.round(srcW * scale));
+      canvas.height = Math.max(1, Math.round(srcH * scale));
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(drawable, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    } finally {
+      if (cleanupUrl) URL.revokeObjectURL(cleanupUrl);
+    }
+  }
+
+  async function detectReceiptBarcodeFromCanvas(canvas) {
+    if ("BarcodeDetector" in window) {
+      try {
+        const detector = new window.BarcodeDetector({
+          formats: ["code_128", "code_39", "code_93", "ean_13", "qr_code", "itf", "data_matrix"],
+        });
+        const hits = await detector.detect(canvas);
+        if (hits && hits.length && hits[0].rawValue) {
+          return extractScannedCode(hits[0].rawValue);
+        }
+      } catch (_e) {
+        // Fallback to ZXing
+      }
+    }
+    try {
+      const ok = await ensureZxingLoaded();
+      if (ok) {
+        const code = decodeCanvasWithZxing(canvas);
+        if (code) return extractScannedCode(code);
+      }
+    } catch (_e) {
+      // Optional barcode detection; continue with OCR text
+    }
+    return "";
+  }
+
+  function setSelectIfOptionExists(selectEl, val) {
+    if (!selectEl || !val) return;
+    const match = Array.from(selectEl.options).find((o) => o.value.toLowerCase() === String(val).toLowerCase());
+    if (match) selectEl.value = match.value;
+  }
+
+  function applyParsedReceiptToForm(ext, attachedFile = null) {
+    if (!ext || typeof ext !== "object") return;
+    const setVal = (id, v) => {
+      if (v === undefined || v === null || v === "") return;
+      const node = document.getElementById(id);
+      if (node) node.value = String(v);
+    };
+
+    setVal("sf-awb", ext.awb);
+    setVal("sf-tracking-number", ext.tracking_number);
+    setVal("sf-booking-date", ext.booking_date);
+    setSelectIfOptionExists(document.getElementById("sf-booking-type"), ext.booking_type);
+    setVal("sf-courier", ext.courier_company);
+    setSelectIfOptionExists(document.getElementById("sf-mode"), ext.shipment_mode);
+    setSelectIfOptionExists(document.getElementById("sf-content-type"), ext.content_type);
+    setSelectIfOptionExists(document.getElementById("sf-service-type"), ext.service_type);
+    setVal("sf-vehicle-number", ext.vehicle_number);
+    setSelectIfOptionExists(document.getElementById("sf-vehicle-type"), ext.vehicle_type);
+    setVal("sf-branch", ext.branch);
+
+    setVal("sf-consignor-name", ext.consignor_name);
+    setVal("sf-consignor-phone", ext.consignor_phone);
+    setVal("sf-consignor-city", ext.consignor_city);
+    setVal("sf-consignor-pincode", ext.consignor_pincode);
+    setVal("sf-consignor-state", ext.consignor_state);
+    setVal("sf-consignor-address", ext.consignor_address);
+
+    setVal("sf-receiver-name", ext.receiver_name);
+    setVal("sf-receiver-phone", ext.receiver_phone);
+    setVal("sf-receiver-city", ext.receiver_city);
+    setVal("sf-receiver-pincode", ext.receiver_pincode);
+    setVal("sf-receiver-state", ext.receiver_state);
+    setVal("sf-receiver-address", ext.receiver_address);
+
+    if (ext.rate !== undefined && ext.rate !== null && ext.rate !== "") {
+      setVal("sf-rate", ext.rate);
+    }
+    setVal("sf-product-name", ext.product_name);
+
+    if (ext.is_cod !== undefined) {
+      document.getElementById("sf-is-cod").checked = Boolean(ext.is_cod);
+    }
+    if (ext.cod_amount !== undefined && ext.cod_amount !== null) {
+      setVal("sf-cod-amount", ext.cod_amount);
+    }
+
+    if (Array.isArray(ext.invoices) && ext.invoices.length) {
+      sfInvoiceRows = ext.invoices.map((inv) => ({
+        invoice_number: inv.invoice_number ? String(inv.invoice_number) : "",
+        invoice_amount:
+          inv.invoice_amount !== undefined && inv.invoice_amount !== null && Number(inv.invoice_amount) >= 0
+            ? String(inv.invoice_amount)
+            : "",
+        eway_bills:
+          Array.isArray(inv.eway_bills) && inv.eway_bills.length
+            ? inv.eway_bills.map((e) => String(e || ""))
+            : [""],
+      }));
+      renderInvoicesList();
+    }
+
+    if (Array.isArray(ext.parcels) && ext.parcels.length) {
+      sfParcelRows = ext.parcels.map((p) => ({
+        length: p.length !== undefined && p.length !== null ? String(p.length) : "",
+        width: p.width !== undefined && p.width !== null ? String(p.width) : "",
+        height: p.height !== undefined && p.height !== null ? String(p.height) : "",
+        weight_per_box: p.weight_per_box !== undefined && p.weight_per_box !== null ? String(p.weight_per_box) : "",
+        box_count: p.box_count !== undefined && p.box_count !== null ? String(p.box_count) : "1",
+      }));
+      renderParcelsList();
+    }
+
+    syncLiveSummaryUI();
+    syncBookingTypeAndCodUI();
+
+    if (attachedFile && sfScanAttachReceipt && sfScanAttachReceipt.checked && sfReceipt) {
+      try {
+        if (typeof DataTransfer === "function") {
+          const dt = new DataTransfer();
+          dt.items.add(attachedFile);
+          sfReceipt.files = dt.files;
+          document.getElementById("sf-receipt-selected").textContent = `Selected: ${attachedFile.name}`;
+        }
+      } catch (_e) {
+        // Browsers that block DataTransfer assignment still allow manual upload below
+      }
+    }
+  }
+
+  async function processReceiptAutoFill(source, attachableFile = null) {
+    if (isScanningReceipt) return;
+    isScanningReceipt = true;
+    if (sfScanReceiptCamBtn) sfScanReceiptCamBtn.disabled = true;
+    if (sfScanReceiptUploadBtn) sfScanReceiptUploadBtn.disabled = true;
+    if (sfReceiptCamCapture) sfReceiptCamCapture.disabled = true;
+    setReceiptScanStatus("Reading receipt barcode & text (first scan may take a few seconds)...", "info");
+
+    try {
+      const canvas = await drawSourceToReceiptCanvas(source);
+      const barcodeValue = await detectReceiptBarcodeFromCanvas(canvas);
+      const ocrResult = await Promise.race([
+        (async () => {
+          const worker = await getReceiptOcrWorker();
+          return worker.recognize(canvas);
+        })(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Receipt OCR timed out. Check camera focus or retry.")), 35000)
+        ),
+      ]);
+      const rawText = (ocrResult && ocrResult.data && ocrResult.data.text) || "";
+
+      if (!rawText.trim() && !barcodeValue) {
+        setReceiptScanStatus("Could not read text from this photo. Try a sharper, well-lit image.", "error");
+        return;
+      }
+
+      const parsed = await apiFetch("/api/shipments/parse-receipt", {
+        method: "POST",
+        json: { ocr_text: rawText, barcode_value: barcodeValue },
+      });
+
+      let fileToAttach = attachableFile;
+      if (!fileToAttach) {
+        const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.9));
+        if (blob) {
+          fileToAttach = new File([blob], `receipt-scan-${Date.now()}.jpg`, { type: "image/jpeg" });
+        }
+      }
+
+      applyParsedReceiptToForm(parsed.extracted, fileToAttach);
+      const count = parsed.filled_count || 0;
+      if (count > 0) {
+        setReceiptScanStatus(
+          `Auto-filled ${count} field${count === 1 ? "" : "s"} from receipt. Review the values and click Save Shipment.`,
+          "success"
+        );
+        showToast(`Auto-filled ${count} fields from scanned receipt.`, "success");
+      } else {
+        setReceiptScanStatus("Scanned image, but no matching logistics fields were found. Please enter manually.", "error");
+      }
+    } catch (err) {
+      setReceiptScanStatus(err.message || "Receipt scan failed. Try another photo or enter details manually.", "error");
+    } finally {
+      isScanningReceipt = false;
+      if (sfScanReceiptCamBtn) sfScanReceiptCamBtn.disabled = false;
+      if (sfScanReceiptUploadBtn) sfScanReceiptUploadBtn.disabled = false;
+      if (sfReceiptCamCapture) sfReceiptCamCapture.disabled = false;
+    }
+  }
+
+  if (sfScanReceiptCamBtn) {
+    sfScanReceiptCamBtn.addEventListener("click", async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (sfScanReceiptMobileCam) sfScanReceiptMobileCam.click();
+        return;
+      }
+      try {
+        stopReceiptCamera();
+        setReceiptScanStatus("Starting camera for receipt capture...", "info");
+        receiptCamStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false,
+        });
+        sfReceiptCamVideo.srcObject = receiptCamStream;
+        await sfReceiptCamVideo.play();
+        sfReceiptCamWrap.hidden = false;
+        setReceiptScanStatus("Frame the whole receipt clearly inside the box and tap Capture & Scan Receipt.", "info");
+      } catch (_err) {
+        stopReceiptCamera();
+        if (sfScanReceiptMobileCam) {
+          setReceiptScanStatus("Live camera unavailable; opening camera photo picker...", "info");
+          sfScanReceiptMobileCam.click();
+        } else {
+          setReceiptScanStatus("Camera permission denied or unavailable. Use Upload Receipt Photo instead.", "error");
+        }
+      }
+    });
+  }
+
+  if (sfReceiptCamClose) {
+    sfReceiptCamClose.addEventListener("click", () => {
+      stopReceiptCamera();
+      setReceiptScanStatus("", "info");
+    });
+  }
+
+  if (sfReceiptCamCapture) {
+    sfReceiptCamCapture.addEventListener("click", async () => {
+      if (!sfReceiptCamVideo || !sfReceiptCamVideo.videoWidth) {
+        setReceiptScanStatus("Camera feed is still loading. Wait a moment and capture again.", "error");
+        return;
+      }
+      const captureCanvas = await drawSourceToReceiptCanvas(sfReceiptCamVideo);
+      const blob = await new Promise((res) => captureCanvas.toBlob(res, "image/jpeg", 0.92));
+      stopReceiptCamera();
+      const capturedFile = blob ? new File([blob], `camera-receipt-${Date.now()}.jpg`, { type: "image/jpeg" }) : null;
+      await processReceiptAutoFill(blob || captureCanvas, capturedFile);
+    });
+  }
+
+  if (sfScanReceiptUploadBtn && sfScanReceiptFile) {
+    sfScanReceiptUploadBtn.addEventListener("click", () => sfScanReceiptFile.click());
+    sfScanReceiptFile.addEventListener("change", async () => {
+      const f = sfScanReceiptFile.files && sfScanReceiptFile.files[0];
+      sfScanReceiptFile.value = "";
+      if (!f) return;
+      stopReceiptCamera();
+      await processReceiptAutoFill(f, f);
+    });
+  }
+
+  if (sfScanReceiptMobileCam) {
+    sfScanReceiptMobileCam.addEventListener("change", async () => {
+      const f = sfScanReceiptMobileCam.files && sfScanReceiptMobileCam.files[0];
+      sfScanReceiptMobileCam.value = "";
+      if (!f) return;
+      await processReceiptAutoFill(f, f);
+    });
+  }
+
   let sfInvoiceRows = [{ invoice_number: "", invoice_amount: "", eway_bills: [""] }];
   let sfParcelRows = [{ length: "", width: "", height: "", weight_per_box: "", box_count: "1" }];
   let isSubmittingShipment = false;
@@ -2927,6 +3305,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function openShipmentForm(existing = null, prefillAwb = "") {
     clearShipmentFormErrors();
+    stopReceiptCamera();
+    setReceiptScanStatus("", "info");
     shipmentForm.reset();
     state.editingShipmentId = existing ? existing.id : null;
     document.getElementById("shipment-form-title").textContent = existing ? `Edit ${existing.awb}` : "Create Shipment";
@@ -3167,6 +3547,8 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("sf-risk-cover").value = "Company";
         document.getElementById("sf-other-charges").value = 0;
         document.getElementById("sf-receipt-selected").textContent = "";
+        stopReceiptCamera();
+        setReceiptScanStatus("", "info");
         sfInvoiceRows = [{ invoice_number: "", invoice_amount: "", eway_bills: [""] }];
         sfParcelRows = [{ length: "", width: "", height: "", weight_per_box: "", box_count: "1" }];
         renderInvoicesList();

@@ -1,6 +1,8 @@
 package `in`.falconcouriers.ops.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -80,7 +82,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -211,13 +216,21 @@ fun FalconRootApp(vm: FalconViewModel) {
 
   if (state.showCreateSheet) {
     key(state.editingShipment?.id ?: -1) {
+      val appCtx = LocalContext.current
       ShipmentFormDialog(
         existing = state.editingShipment,
         options = state.options,
         defaultBranch = state.user?.branch ?: "Pune",
         isGeneratingPdf = state.isGeneratingPdf,
         onDismiss = { vm.closeCreateShipment() },
-        onSave = { draft -> vm.saveShipment(state.editingShipment?.id, draft) },
+        onSave = { draft, receiptUri ->
+          vm.saveShipment(
+            editingId = state.editingShipment?.id,
+            draft = draft,
+            receiptUri = receiptUri,
+            receiptContext = if (receiptUri != null) appCtx else null,
+          )
+        },
         onDownloadSingleInvoicePdf = { idx, inv, ctx -> vm.exportSingleInvoicePdf(idx, inv, ctx) },
         onDownloadAllInvoicesZip = { invs, ctx -> vm.exportAllInvoicesZip(invs, ctx) },
       )
@@ -1470,7 +1483,7 @@ private fun ShipmentFormDialog(
   defaultBranch: String,
   isGeneratingPdf: Boolean,
   onDismiss: () -> Unit,
-  onSave: (CreateShipmentDraft) -> Unit,
+  onSave: (CreateShipmentDraft, Uri?) -> Unit,
   onDownloadSingleInvoicePdf: (Int, InvoiceEntry, JSONObject) -> Unit,
   onDownloadAllInvoicesZip: (List<InvoiceEntry>, JSONObject) -> Unit,
 ) {
@@ -1570,6 +1583,113 @@ private fun ShipmentFormDialog(
   var isFuelCharge by remember { mutableStateOf(existing?.isFuelChargeApplied ?: false) }
   var validationErr by remember { mutableStateOf<String?>(null) }
   var showClearConfirm by remember { mutableStateOf(false) }
+
+  val formContext = LocalContext.current
+  val formScope = rememberCoroutineScope()
+  var isScanningReceipt by remember { mutableStateOf(false) }
+  var scanReceiptMessage by remember { mutableStateOf<String?>(null) }
+  var attachScannedReceipt by remember { mutableStateOf(true) }
+  var scannedReceiptUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingScanCamUri by remember { mutableStateOf<Uri?>(null) }
+
+  fun applyScannedReceiptUri(uri: Uri) {
+    isScanningReceipt = true
+    scanReceiptMessage = "Reading receipt text & barcode..."
+    formScope.launch {
+      try {
+        val parsed = scanReceiptFromUri(formContext, uri, branch.ifBlank { defaultBranch })
+        if (parsed.awb.isNotBlank()) awb = parsed.awb
+        if (parsed.trackingNumber.isNotBlank()) trackingNumber = parsed.trackingNumber
+        if (parsed.bookingDate.isNotBlank()) bookingDate = parsed.bookingDate
+        if (parsed.bookingType.isNotBlank() && options.bookingTypes.any { it.equals(parsed.bookingType, ignoreCase = true) }) {
+          bookingType = options.bookingTypes.first { it.equals(parsed.bookingType, ignoreCase = true) }
+        }
+        if (parsed.courierCompany.isNotBlank()) courier = parsed.courierCompany
+        if (parsed.shipmentMode.isNotBlank() && options.shipmentModes.any { it.equals(parsed.shipmentMode, ignoreCase = true) }) {
+          mode = options.shipmentModes.first { it.equals(parsed.shipmentMode, ignoreCase = true) }
+        }
+        if (parsed.contentType.isNotBlank() && options.contentTypes.any { it.equals(parsed.contentType, ignoreCase = true) }) {
+          contentType = options.contentTypes.first { it.equals(parsed.contentType, ignoreCase = true) }
+        }
+        if (parsed.serviceType.isNotBlank() && options.serviceTypes.any { it.equals(parsed.serviceType, ignoreCase = true) }) {
+          serviceType = options.serviceTypes.first { it.equals(parsed.serviceType, ignoreCase = true) }
+        }
+        if (parsed.vehicleNumber.isNotBlank()) vehicleNumber = parsed.vehicleNumber
+        if (parsed.vehicleType.isNotBlank()) vehicleType = parsed.vehicleType
+        if (parsed.branch.isNotBlank()) branch = parsed.branch
+
+        if (parsed.consignorName.isNotBlank()) consignorName = parsed.consignorName
+        if (parsed.consignorPhone.isNotBlank()) consignorPhone = parsed.consignorPhone
+        if (parsed.consignorCity.isNotBlank()) consignorCity = parsed.consignorCity
+        if (parsed.consignorPincode.isNotBlank()) consignorPincode = parsed.consignorPincode
+        if (parsed.consignorAddress.isNotBlank()) consignorAddress = parsed.consignorAddress
+
+        if (parsed.receiverName.isNotBlank()) receiverName = parsed.receiverName
+        if (parsed.receiverPhone.isNotBlank()) receiverPhone = parsed.receiverPhone
+        if (parsed.receiverCity.isNotBlank()) receiverCity = parsed.receiverCity
+        if (parsed.receiverPincode.isNotBlank()) receiverPincode = parsed.receiverPincode
+        if (parsed.receiverAddress.isNotBlank()) receiverAddress = parsed.receiverAddress
+
+        if (parsed.rate != null && parsed.rate > 0) rate = cleanNumStr(parsed.rate)
+        if (parsed.productName.isNotBlank()) productName = parsed.productName
+        if (parsed.isCod != null) isCod = parsed.isCod
+        if (parsed.codAmount != null && parsed.codAmount > 0) codAmount = cleanNumStr(parsed.codAmount)
+
+        if (parsed.invoices.isNotEmpty()) {
+          invoiceRows = parsed.invoices.map { inv ->
+            UiInvoiceDraft(
+              number = inv.invoiceNumber,
+              amount = if (inv.invoiceAmount >= 0) cleanNumStr(inv.invoiceAmount) else "",
+              ewayBills = inv.ewayBills.ifEmpty { listOf("") },
+            )
+          }
+        }
+        if (parsed.parcels.isNotEmpty()) {
+          parcelRows = parsed.parcels.map { p ->
+            UiParcelDraft(
+              length = cleanNumStr(p.length),
+              width = cleanNumStr(p.width),
+              height = cleanNumStr(p.height),
+              weightPerBox = cleanNumStr(p.weightPerBox),
+              boxes = p.boxCount.toString(),
+            )
+          }
+        }
+        scannedReceiptUri = uri
+        scanReceiptMessage = if (parsed.filledCount > 0) {
+          "Auto-filled ${parsed.filledCount} fields from receipt. Verify and save."
+        } else {
+          "Could not match shipment fields from image. Try a brighter close-up photo."
+        }
+      } catch (e: Exception) {
+        scanReceiptMessage = e.message ?: "Receipt scan failed. Enter details manually."
+      } finally {
+        isScanningReceipt = false
+      }
+    }
+  }
+
+  val receiptCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+    val uri = pendingScanCamUri
+    if (saved && uri != null) {
+      applyScannedReceiptUri(uri)
+    }
+  }
+  val receiptGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    if (uri != null) {
+      applyScannedReceiptUri(uri)
+    }
+  }
+  val receiptCamPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) {
+      val f = File(formContext.cacheDir, "receipt_scan_${System.currentTimeMillis()}.jpg")
+      val uri = FileProvider.getUriForFile(formContext, "${formContext.packageName}.fileprovider", f)
+      pendingScanCamUri = uri
+      receiptCameraLauncher.launch(uri)
+    } else {
+      scanReceiptMessage = "Camera permission denied. Use Upload Photo instead."
+    }
+  }
 
   // Live Calculated Totals
   val totalBoxes = parcelRows.sumOf { (it.boxes.trim().toIntOrNull() ?: 0).coerceAtLeast(0) }
@@ -1733,7 +1853,8 @@ private fun ShipmentFormDialog(
             isCod = isCod,
             codAmount = codNum,
             internalNote = internalNote,
-          )
+          ),
+          if (attachScannedReceipt) scannedReceiptUri else null,
         )
       }
     }
@@ -1795,6 +1916,75 @@ private fun ShipmentFormDialog(
           modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, FalconPurple.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                "Quick Receipt Auto-Fill (Scan Entire Receipt)",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = FalconPurple,
+              )
+              Text(
+                "Capture or upload a printed receipt / Bill-T to automatically fill AWB, parties, invoices & dimensions.",
+                fontSize = 11.sp,
+                color = FalconMuted,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                  onClick = {
+                    val granted = ContextCompat.checkSelfPermission(formContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                      val f = File(formContext.cacheDir, "receipt_scan_${System.currentTimeMillis()}.jpg")
+                      val uri = FileProvider.getUriForFile(formContext, "${formContext.packageName}.fileprovider", f)
+                      pendingScanCamUri = uri
+                      receiptCameraLauncher.launch(uri)
+                    } else {
+                      receiptCamPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                  },
+                  enabled = !isScanningReceipt,
+                  colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text(if (isScanningReceipt) "Scanning..." else "Scan Receipt", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                  onClick = { receiptGalleryLauncher.launch("image/*") },
+                  enabled = !isScanningReceipt,
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text("Upload Photo", fontSize = 12.sp)
+                }
+              }
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text("Attach scanned photo as customer receipt", fontSize = 11.sp, color = FalconInk)
+                Switch(checked = attachScannedReceipt, onCheckedChange = { attachScannedReceipt = it })
+              }
+              if (isScanningReceipt) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  Text("Reading text & barcode...", fontSize = 12.sp, color = FalconPurple)
+                }
+              } else if (!scanReceiptMessage.isNullOrBlank()) {
+                Text(
+                  scanReceiptMessage ?: "",
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  color = if (scanReceiptMessage?.startsWith("Auto-filled") == true) Color(0xFF15803D) else FalconPurple,
+                )
+              }
+            }
+          }
+
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
               value = awb,
