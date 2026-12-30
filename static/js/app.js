@@ -53,7 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (documentsLoadPromise) return documentsLoadPromise;
     documentsLoadPromise = new Promise((resolve) => {
       const s = document.createElement("script");
-      s.src = "/static/js/documents.min.js?v=27";
+      s.src = "/static/js/documents.min.js?v=28";
       s.async = true;
       s.onload = () => resolve(Boolean(window.buildInvoiceDocument && window.buildBillTDocument));
       s.onerror = () => resolve(false);

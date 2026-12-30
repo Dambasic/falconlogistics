@@ -352,11 +352,12 @@
 
     const upperGrid = dEl("div", { className: "lr-upper-grid" }, [upperLeft, upperMid, upperRight]);
 
-    // Consignor & Consignee side-by-side in one single row (2 separated columns)
+    // Consignor & Consignee side-by-side in one single row (heading at top, details below)
     const partiesBlock = dEl("div", { className: "lr-parties-grid" }, [
       dEl("div", { className: "lr-party-col" }, [
+        dEl("div", { className: "lr-party-hdr", textContent: "CONSIGNOR" }),
         dEl("div", { className: "lr-party-line" }, [
-          dEl("strong", { textContent: `CONSIGNOR : ${s.consignor_name || "—"}` }),
+          dEl("strong", { textContent: s.consignor_name || "—" }),
         ]),
         dEl("div", { className: "lr-addr-sub" }, [
           document.createTextNode([consignorAddr, s.consignor_phone ? `Mob: ${s.consignor_phone}` : ""].filter(Boolean).join(" · ") || "—"),
@@ -366,8 +367,9 @@
         ]),
       ]),
       dEl("div", { className: "lr-party-col" }, [
+        dEl("div", { className: "lr-party-hdr", textContent: "CONSIGNEE" }),
         dEl("div", { className: "lr-party-line" }, [
-          dEl("strong", { textContent: `CONSIGNEE : ${s.receiver_name || "—"}` }),
+          dEl("strong", { textContent: s.receiver_name || "—" }),
         ]),
         dEl("div", { className: "lr-addr-sub" }, [
           document.createTextNode([consigneeAddr, s.receiver_phone ? `Mob: ${s.receiver_phone}` : ""].filter(Boolean).join(" · ") || "—"),
@@ -466,9 +468,15 @@
     const footerBlock = dEl("div", { className: "lr-footer-block" }, [
       dEl("div", { className: "lr-footer-left" }, [
         dEl("div", { className: "lr-footer-row" }, [
-          dEl("div", {}, [
-            dEl("div", {}, [dEl("strong", { textContent: "COURIER : " }), document.createTextNode(`${s.courier_company || "Falcon"} (${s.shipment_mode || "Surface"})`)]),
-            dEl("div", {}, [dEl("strong", { textContent: "GSTIN : " }), document.createTextNode("27AEAPV4146C2ZM")]),
+          dEl("div", { className: "lr-gst-verified-wrap" }, [
+            dEl("div", {}, [
+              dEl("div", {}, [dEl("strong", { textContent: "COURIER : " }), document.createTextNode(`${s.courier_company || "Falcon"} (${s.shipment_mode || "Surface"})`)]),
+              dEl("div", {}, [dEl("strong", { textContent: "GSTIN : " }), document.createTextNode("27AEAPV4146C2ZM")]),
+            ]),
+            dEl("div", { className: "lr-verified-stamp", "aria-label": "Falcon Verified GSTIN" }, [
+              dEl("img", { src: "/static/falcon-logo-sm.png", alt: "", className: "lr-verified-logo" }),
+              dEl("span", { className: "lr-verified-text", textContent: "VERIFIED" }),
+            ]),
           ]),
           dEl("div", {}, [
             dEl("div", { textContent: `CONTENT : ${s.content_type || "NDOX"}` }),

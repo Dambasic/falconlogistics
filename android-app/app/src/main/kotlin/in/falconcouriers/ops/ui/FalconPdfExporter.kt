@@ -293,19 +293,29 @@ object FalconPdfExporter {
       val rightX = margin + frameW - pad
       val contentW = rightX - leftX
 
-      // 1. Letterhead: larger logo in top-left corner + Office & Godown addresses
+      // Col widths precomputed so main Falcon logo centers directly over the TRUCK NO box
+      val colGap = 10f
+      val col1W = contentW * 0.275f
+      val col2W = contentW * 0.325f
+      val col3W = contentW - col1W - col2W - colGap * 2
+      val col1X = leftX
+      val col2X = col1X + col1W + colGap
+      val col3X = col2X + col2W + colGap
+
+      // 1. Letterhead: main Falcon logo centered directly above the TRUCK NO column + Office & Godown addresses
       if (logoBmp != null) {
         val maxH = 66f
         val maxW = 132f
         val scale = minOf(maxW / logoBmp.width, maxH / logoBmp.height)
         val dw = logoBmp.width * scale
         val dh = logoBmp.height * scale
-        val dst = RectF(leftX, margin + 6f, leftX + dw, margin + 6f + dh)
+        val logoX = col1X + (col1W - dw) / 2f
+        val dst = RectF(logoX, margin + 6f, logoX + dw, margin + 6f + dh)
         c.drawBitmap(logoBmp, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
       }
 
-      val centerX = margin + 138f
-      val centerW = frameW - 210f
+      val centerX = col1X + col1W + 8f
+      val centerW = rightX - centerX - 8f
       val godownAddr = "SEC-NO-12, ESW-A-20, SHOP NO-08, PMRDA, BHOSARI, PUNE CITY, PUNE (M Corp.)"
       drawWrapped(c, "SUBJECT TO ${(s.branch.ifBlank { "PUNE" }).uppercase()} JURISDICTION", centerX, margin + 4f, centerW, tp(7.0f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(c, cfg.workspaceName.uppercase(), centerX, margin + 13f, centerW, tp(15f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
@@ -318,15 +328,8 @@ object FalconPdfExporter {
       c.drawLine(leftX, headBot, rightX, headBot, strokePaint(0.7f, Color.rgb(210, 206, 232)))
 
       // 2. Upper 3-column grid
-      val colGap = 10f
-      val col1W = contentW * 0.275f
-      val col2W = contentW * 0.325f
-      val col3W = contentW - col1W - col2W - colGap * 2
-      val col1X = leftX
-      val col2X = col1X + col1W + colGap
-      val col3X = col2X + col2W + colGap
       val upTop = headBot + 5f
-      val upBot = upTop + 178f
+      val upBot = upTop + 174f
 
       // Col 1: Truck box, Caution (CONSIGNMENT NOTE / LR NO removed)
       c.drawRect(col1X, upTop, col1X + col1W, upTop + 34f, strokePaint(1.1f))
@@ -396,28 +399,31 @@ object FalconPdfExporter {
         drawWrapped(c, v.ifBlank { "—" }, col3X + 48f, ry + 3f, col3W - 52f, tp(8f, bold = true), Layout.Alignment.ALIGN_CENTER)
       }
 
-      // 3. Consignor & Consignee side-by-side in one compact row (smaller text)
-      val partyTop = upBot + 6f
-      val partyH = 38f
+      // 3. Consignor & Consignee side-by-side: heading at top, details below
+      val partyTop = upBot + 5f
+      val partyH = 44f
       val halfPartyW = contentW / 2f
       c.drawRect(leftX, partyTop, rightX, partyTop + partyH, strokePaint(1.1f))
       c.drawLine(leftX + halfPartyW, partyTop, leftX + halfPartyW, partyTop + partyH, strokePaint(1.1f))
+      c.drawLine(leftX, partyTop + 11f, rightX, partyTop + 11f, strokePaint(0.7f, Color.rgb(210, 206, 232)))
 
       val cAddr = listOf(s.consignorAddress, s.consignorCity, s.consignorState, s.consignorPincode, s.consignorPhone.takeIf { it.isNotBlank() }?.let { "Mob: $it" })
         .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
       val rAddr = listOf(s.receiverAddress, s.receiverCity, s.receiverState, s.receiverPincode, s.receiverPhone.takeIf { it.isNotBlank() }?.let { "Mob: $it" })
         .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
 
-      drawWrapped(c, "CONSIGNOR : ${s.consignorName}", leftX + 5f, partyTop + 3f, halfPartyW - 10f, tp(6.5f, bold = true))
-      drawWrapped(c, cAddr.ifBlank { "—" }, leftX + 5f, partyTop + 12f, halfPartyW - 10f, tp(5.9f))
-      drawWrapped(c, "Dispatch From : ${s.branch.ifBlank { s.consignorCity }}", leftX + 5f, partyTop + 28f, halfPartyW - 10f, tp(6.0f, bold = true))
+      drawWrapped(c, "CONSIGNOR", leftX + 5f, partyTop + 2f, halfPartyW - 10f, tp(6.6f, bold = true, color = purple))
+      drawWrapped(c, s.consignorName.ifBlank { "—" }, leftX + 5f, partyTop + 13f, halfPartyW - 10f, tp(6.4f, bold = true))
+      drawWrapped(c, cAddr.ifBlank { "—" }, leftX + 5f, partyTop + 22f, halfPartyW - 10f, tp(5.8f))
+      drawWrapped(c, "Dispatch From : ${s.branch.ifBlank { s.consignorCity }}", leftX + 5f, partyTop + 34f, halfPartyW - 10f, tp(5.9f, bold = true))
 
-      drawWrapped(c, "CONSIGNEE : ${s.receiverName}", leftX + halfPartyW + 5f, partyTop + 3f, halfPartyW - 10f, tp(6.5f, bold = true))
-      drawWrapped(c, rAddr.ifBlank { "—" }, leftX + halfPartyW + 5f, partyTop + 12f, halfPartyW - 10f, tp(5.9f))
+      drawWrapped(c, "CONSIGNEE", leftX + halfPartyW + 5f, partyTop + 2f, halfPartyW - 10f, tp(6.6f, bold = true, color = purple))
+      drawWrapped(c, s.receiverName.ifBlank { "—" }, leftX + halfPartyW + 5f, partyTop + 13f, halfPartyW - 10f, tp(6.4f, bold = true))
+      drawWrapped(c, rAddr.ifBlank { "—" }, leftX + halfPartyW + 5f, partyTop + 22f, halfPartyW - 10f, tp(5.8f))
 
       // 4. Goods & Freight Table
       val tblTop = partyTop + partyH + 5f
-      val tblBot = tblTop + 150f
+      val tblBot = tblTop + 148f
       val colW = floatArrayOf(
         contentW * 0.10f,
         contentW * 0.40f,
@@ -515,7 +521,25 @@ object FalconPdfExporter {
       val taxBy = if (s.bookingType == "FOD") "CONSIGNEE" else "CONSIGNOR"
       val invValStr = s.invoiceVal?.let { "Rs. ${formatCleanNum(it)}" } ?: "AS PER INVOICE"
 
-      drawWrapped(c, "COURIER : ${s.courierCompany} (${s.shipmentMode})\nGSTIN : 27AEAPV4146C2ZM", leftX, footTop, fColW, tp(7.2f, bold = true))
+      drawWrapped(c, "COURIER : ${s.courierCompany} (${s.shipmentMode})\nGSTIN : 27AEAPV4146C2ZM", leftX, footTop, fColW - 38f, tp(7.0f, bold = true))
+      // Falcon Verified circular stamp next to GSTIN
+      val sealCx = leftX + fColW - 21f
+      val sealCy = footTop + 15f
+      val sealR = 16f
+      val sealPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = purple
+        style = Paint.Style.STROKE
+        strokeWidth = 1.1f
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f, 2f), 0f)
+      }
+      c.drawCircle(sealCx, sealCy, sealR, sealPaint)
+      if (logoBmp != null) {
+        val sc = minOf(18f / logoBmp.width, 13f / logoBmp.height)
+        val sw = logoBmp.width * sc
+        val sh = logoBmp.height * sc
+        c.drawBitmap(logoBmp, null, RectF(sealCx - sw / 2f, sealCy - 11f, sealCx + sw / 2f, sealCy - 11f + sh), Paint(Paint.FILTER_BITMAP_FLAG))
+      }
+      drawWrapped(c, "VERIFIED", sealCx - 15f, sealCy + 3f, 30f, tp(4.4f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(c, "CONTENT : ${s.contentType}\nSERVICE : ${s.serviceType}", leftX + fColW, footTop, fColW, tp(7.2f, bold = true))
       drawWrapped(c, "TAX PAYABLE BY : $taxBy\nE-WAY BILL NO : ${s.ewayBillNo}", leftX + fColW * 2, footTop, fColW, tp(7.2f, bold = true))
 

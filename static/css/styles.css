@@ -4275,7 +4275,7 @@ dialog.falcon-dialog.doc-print-dialog {
 
 .lr-letterhead {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr) 104px;
+  grid-template-columns: 28% minmax(0, 1fr) 44px;
   align-items: center;
   gap: 8px;
   padding-block-end: 6px;
@@ -4286,7 +4286,8 @@ dialog.falcon-dialog.doc-print-dialog {
 .lr-logo-corner {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
+  inline-size: 100%;
 }
 
 .lr-brand-logo {
@@ -4574,6 +4575,17 @@ dialog.falcon-dialog.doc-print-dialog {
   }
 }
 
+.lr-party-hdr {
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #383080;
+  border-block-end: 1px solid #d5d2e8;
+  padding-block-end: 2px;
+  margin-block-end: 3px;
+}
+
 .lr-party-line {
   font-weight: 700;
   font-size: 0.64rem;
@@ -4797,6 +4809,41 @@ dialog.falcon-dialog.doc-print-dialog {
   inline-size: 30px;
   block-size: auto;
   object-fit: contain;
+}
+
+.lr-gst-verified-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lr-verified-stamp {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  inline-size: 42px;
+  block-size: 42px;
+  border-radius: 50%;
+  border: 1.5px dashed #383080;
+  background: rgba(56, 48, 128, 0.04);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.lr-verified-logo {
+  inline-size: 20px;
+  block-size: 16px;
+  object-fit: contain;
+}
+
+.lr-verified-text {
+  font-size: 0.44rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #383080;
+  line-height: 1.1;
 }
 
 .lr-sign-label {

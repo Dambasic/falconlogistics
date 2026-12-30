@@ -97,7 +97,7 @@ def _clean_party_chunk(chunk: str, known_city: str = "") -> dict[str, str]:
     if not raw_lines:
         return {"name": "", "phone": "", "pincode": "", "state": "", "city": known_city, "address": ""}
 
-    # Remove label prefix from first line
+    # Remove label prefix from first line (handle heading-only "CONSIGNOR" on its own line too)
     first = re.sub(
         r"^(?:CONSIGNOR|CONSIGNEE|SENDER|SHIPPER|RECEIVER|RECIPIENT|BILL\s*TO|SHIP\s*TO)"
         r"(?:\s+NAME)?(?:\s*(?:&|AND)\s*ADDRESS)?\s*[:\-]*\s*",
@@ -106,8 +106,13 @@ def _clean_party_chunk(chunk: str, known_city: str = "") -> dict[str, str]:
         flags=re.IGNORECASE,
     ).strip()
 
-    joined_all = " ".join([first, *raw_lines[1:]]).strip()
-    joined_rest = " ".join(raw_lines[1:]).strip() if len(raw_lines) > 1 else first
+    rest_lines = raw_lines[1:]
+    if not first and rest_lines:
+        first = rest_lines[0]
+        rest_lines = rest_lines[1:]
+
+    joined_all = " ".join([first, *rest_lines]).strip()
+    joined_rest = " ".join(rest_lines).strip() if rest_lines else first
 
     # Extract phone and pincode
     phone_m = _PHONE_RE.search(joined_all)

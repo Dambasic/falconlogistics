@@ -129,12 +129,14 @@ object ReceiptParser {
     val rawLines = chunk.lines().map { cleanStr(it).trim('|', '-', '\\', '/', ' ') }.filter { it.isNotBlank() }
     if (rawLines.isEmpty()) return PartyInfo(city = knownCity)
 
-    val first = rawLines[0].replace(
+    val firstRaw = rawLines[0].replace(
       Regex("""^(?:CONSIGNOR|CONSIGNEE|SENDER|SHIPPER|RECEIVER|RECIPIENT|BILL\s*TO|SHIP\s*TO)(?:\s+NAME)?(?:\s*(?:&|AND)\s*ADDRESS)?\s*[:-]*\s*""", RegexOption.IGNORE_CASE),
       "",
     ).trim()
-    val joinedAll = (listOf(first) + rawLines.drop(1)).joinToString(" ").trim()
-    val joinedRest = if (rawLines.size > 1) rawLines.drop(1).joinToString(" ").trim() else first
+    val restLines = if (firstRaw.isBlank() && rawLines.size > 1) rawLines.drop(2) else rawLines.drop(1)
+    val first = if (firstRaw.isBlank() && rawLines.size > 1) rawLines[1] else firstRaw
+    val joinedAll = (listOf(first) + restLines).joinToString(" ").trim()
+    val joinedRest = if (restLines.isNotEmpty()) restLines.joinToString(" ").trim() else first
 
     val phone = PHONE_RE.find(joinedAll)?.groupValues?.get(1) ?: ""
     val pincode = PIN_RE.findAll(joinedAll).lastOrNull()?.groupValues?.get(1) ?: ""
