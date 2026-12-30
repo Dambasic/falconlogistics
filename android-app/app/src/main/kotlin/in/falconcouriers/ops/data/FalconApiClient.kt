@@ -257,8 +257,8 @@ class FalconApiClient(context: Context) {
     val res = requestJson("/api/settings")
     val s = res.optJSONObject("settings") ?: return WorkspaceSettings()
     val rawAddr = s.optString("support_address").trim()
-    val resolvedAddr = if (rawAddr.isBlank() || rawAddr.contains("422/2217") || rawAddr.contains("tukaram", ignoreCase = true)) {
-      "Kashish Pride, Spine Road, Moshi, Pune, India - 412105"
+    val resolvedAddr = if (rawAddr.isBlank() || rawAddr.contains("422/2217") || rawAddr.contains("tukaram", ignoreCase = true) || rawAddr.contains("kashish", ignoreCase = true)) {
+      "Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018"
     } else {
       rawAddr
     }
@@ -346,7 +346,12 @@ class FalconApiClient(context: Context) {
   suspend fun getShipment(id: Int): ShipmentDetail = parseShipmentDetail(requestJson("/api/shipments/$id"))
 
   suspend fun getShipmentByAwb(awb: String): ShipmentDetail {
-    val clean = URLEncoder.encode(awb.trim().uppercase(), "UTF-8")
+    var cleaned = awb.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim()
+    if (cleaned.contains("awb=", ignoreCase = true) || cleaned.startsWith("http", ignoreCase = true)) {
+      val m = Regex("""[?&]awb=([^&#]+)""", RegexOption.IGNORE_CASE).find(cleaned)
+      cleaned = m?.groupValues?.getOrNull(1) ?: cleaned.substringAfterLast('/').substringBefore('?')
+    }
+    val clean = URLEncoder.encode(cleaned.trim().uppercase(), "UTF-8")
     return parseShipmentDetail(requestJson("/api/shipments/by-awb/$clean"))
   }
 

@@ -53,7 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (documentsLoadPromise) return documentsLoadPromise;
     documentsLoadPromise = new Promise((resolve) => {
       const s = document.createElement("script");
-      s.src = "/static/js/documents.min.js?v=25";
+      s.src = "/static/js/documents.min.js?v=26";
       s.async = true;
       s.onload = () => resolve(Boolean(window.buildInvoiceDocument && window.buildBillTDocument));
       s.onerror = () => resolve(false);
@@ -78,6 +78,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const n = Number(val);
     if (Number.isNaN(n)) return "Quotation";
     return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function formatWeight(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return "0 kg";
+    const clean = Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+    return `${clean} kg`;
   }
 
   function formatTimestamp(iso) {
@@ -1039,19 +1046,44 @@ document.addEventListener("DOMContentLoaded", () => {
     const src = new window.ZXing.HTMLCanvasElementLuminanceSource(canvas, false);
     const sources = [src];
     if (typeof src.invert === "function") sources.push(src.invert());
+    const useGlobal = typeof window.ZXing.GlobalHistogramBinarizer === "function";
     for (const candidate of sources) {
-      try {
-        const bitmap = new window.ZXing.BinaryBitmap(new window.ZXing.HybridBinarizer(candidate));
-        const res = reader.decodeWithState ? reader.decodeWithState(bitmap) : reader.decode(bitmap);
-        if (res && typeof res.getText === "function") return res.getText();
-        if (res && res.text) return res.text;
-      } catch (_err) {
-        // NotFoundException on frame is expected until barcode is aligned
-      } finally {
-        if (typeof reader.reset === "function") reader.reset();
+      const binarizers = [new window.ZXing.HybridBinarizer(candidate)];
+      if (useGlobal) binarizers.push(new window.ZXing.GlobalHistogramBinarizer(candidate));
+      for (const bin of binarizers) {
+        try {
+          const bitmap = new window.ZXing.BinaryBitmap(bin);
+          const res = reader.decodeWithState ? reader.decodeWithState(bitmap) : reader.decode(bitmap);
+          if (res && typeof res.getText === "function") return res.getText();
+          if (res && res.text) return res.text;
+        } catch (_err) {
+          // NotFoundException on frame is expected until barcode is aligned
+        } finally {
+          if (typeof reader.reset === "function") reader.reset();
+        }
       }
     }
     return null;
+  }
+
+  function extractScannedCode(rawVal) {
+    let text = String(rawVal || "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!text) return "";
+    if (/^https?:\/\//i.test(text) || text.includes("awb=")) {
+      try {
+        const parsed = new URL(text.startsWith("http") ? text : `https://falconlogistic.in/${text.replace(/^\/+/, "")}`);
+        const awbParam = parsed.searchParams.get("awb");
+        if (awbParam && awbParam.trim()) {
+          text = awbParam.trim();
+        } else {
+          const seg = parsed.pathname.split("/").filter(Boolean).pop();
+          if (seg && seg.toLowerCase() !== "track") text = seg;
+        }
+      } catch (_e) {
+        // leave cleaned text as-is
+      }
+    }
+    return text.trim().toUpperCase();
   }
 
   async function buildNativeDetector() {
@@ -1273,7 +1305,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function lookupScannedAwb(rawVal) {
-    const awb = String(rawVal || "").trim().toUpperCase();
+    const awb = extractScannedCode(rawVal);
     scanFeedback.hidden = true;
     scanCreateOffer.hidden = true;
     scanResultCard.hidden = true;
@@ -1393,7 +1425,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         if (decoded) {
-          const val = String(decoded).trim().toUpperCase();
+          const val = extractScannedCode(decoded);
           playScanBeep();
           scanInput.value = val;
           lookupScannedAwb(val);
@@ -1485,7 +1517,7 @@ document.addEventListener("DOMContentLoaded", () => {
             detectedText = decodeCanvasWithZxing(scanCanvas);
           }
           if (detectedText) {
-            const val = String(detectedText).trim().toUpperCase();
+            const val = extractScannedCode(detectedText);
             playScanBeep();
             scanInput.value = val;
             stopCamera();
@@ -2830,9 +2862,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   function syncBookingTypeAndCodUI() {
-    const isQuote = sfBookingType.value === "Credit with quotation";
     const rateLabel = document.getElementById("sf-rate-label");
-    rateLabel.textContent = isQuote ? "Shipment charge (₹, optional for quotation)" : "Shipment charge (₹) *";
+    rateLabel.textContent = "Freight / Shipment charge (₹, optional)";
     sfCodWrap.hidden = !sfIsCod.checked;
   }
 

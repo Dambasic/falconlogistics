@@ -40,15 +40,20 @@
   }
 
   function renderCode128Svg(rawText, opts = {}) {
-    const height = opts.height || 54;
-    const quiet = opts.quietModules || 10;
+    const height = opts.height || 64;
+    const quiet = opts.quietModules || 14;
+    const moduleScale = opts.moduleScale || 2;
+    const padY = opts.padY || 4;
     const { text, modules } = encodeCode128B(rawText);
     const totalBarModules = modules.reduce((a, b) => a + b, 0);
-    const totalWidth = totalBarModules + quiet * 2;
+    const totalWidth = (totalBarModules + quiet * 2) * moduleScale;
+    const svgHeight = height + padY * 2;
 
     const svgNs = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(svgNs, "svg");
-    svg.setAttribute("viewBox", `0 0 ${totalWidth} ${height}`);
+    svg.setAttribute("viewBox", `0 0 ${totalWidth} ${svgHeight}`);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("shape-rendering", "crispEdges");
     svg.setAttribute("class", opts.className || "barcode-svg");
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", `Barcode for AWB ${text}`);
@@ -57,22 +62,23 @@
     bg.setAttribute("x", "0");
     bg.setAttribute("y", "0");
     bg.setAttribute("width", String(totalWidth));
-    bg.setAttribute("height", String(height));
+    bg.setAttribute("height", String(svgHeight));
     bg.setAttribute("fill", "#FFFFFF");
     svg.appendChild(bg);
 
-    let x = quiet;
+    let x = quiet * moduleScale;
     modules.forEach((w, idx) => {
+      const barW = w * moduleScale;
       if (idx % 2 === 0) {
         const bar = document.createElementNS(svgNs, "rect");
         bar.setAttribute("x", String(x));
-        bar.setAttribute("y", "0");
-        bar.setAttribute("width", String(w));
+        bar.setAttribute("y", String(padY));
+        bar.setAttribute("width", String(barW));
         bar.setAttribute("height", String(height));
         bar.setAttribute("fill", "#000000");
         svg.appendChild(bar);
       }
-      x += w;
+      x += barW;
     });
     return svg;
   }
@@ -118,10 +124,14 @@
 
   function resolveOfficeAddress(cfg) {
     const raw = cfg && cfg.support_address ? String(cfg.support_address).trim() : "";
-    if (!raw || raw.includes("422/2217") || /tukaram/i.test(raw)) {
-      return "Kashish Pride, Spine Road, Moshi, Pune, India - 412105";
+    if (!raw || raw.includes("422/2217") || /tukaram|kashish/i.test(raw)) {
+      return "Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018";
     }
     return raw;
+  }
+
+  function resolveGodownAddress() {
+    return "SEC-NO-12, ESW-A-20, SHOP NO-08, PMRDA, BHOSARI, PUNE CITY, PUNE (M Corp.)";
   }
 
   function buildInvoiceDocument(shipment, settings) {
@@ -248,19 +258,14 @@
     const rateNum = s.rate !== null && s.rate !== undefined && s.rate !== "" ? Number(s.rate) : null;
     const otherNum = s.other_charges ? Number(s.other_charges) : 0;
     const totalNum = rateNum !== null ? rateNum + (Number.isFinite(otherNum) ? otherNum : 0) : null;
-    const freightHeadText = rateNum !== null ? formatDecMoney(rateNum) : "QUOTATION";
-    const totalFreightText = totalNum !== null ? formatDecMoney(totalNum) : "TO BE BILLED";
-    const riskHeading =
-      s.risk_cover_type === "Client"
-        ? "OWNER RISKS"
-        : s.risk_cover_type === "No Risk"
-        ? "NO RISK COVER"
-        : "CARRIER RISKS";
+    const freightHeadText = rateNum !== null ? formatDecMoney(rateNum) : "";
+    const totalFreightText = totalNum !== null ? formatDecMoney(totalNum) : (otherNum > 0 ? formatDecMoney(otherNum) : "");
     const taxPayableBy = s.booking_type === "FOD" ? "CONSIGNEE" : "CONSIGNOR";
     const basisText = (s.booking_type || "Cash").toUpperCase();
     const isPodCopy = copyLabel === "POD COPY";
+    const godownAddress = resolveGodownAddress();
 
-    // Top letterhead with big left-corner Falcon logo + centered jurisdiction & details
+    // Top letterhead with bigger left-corner Falcon logo + Office & Godown addresses
     const letterhead = dEl("div", { className: "lr-letterhead" }, [
       dEl("div", { className: "lr-logo-corner" }, [
         dEl("img", { src: "/static/falcon-logo.png", alt: companyName, className: "lr-brand-logo" }),
@@ -275,7 +280,8 @@
           className: "lr-brand-tagline",
           textContent: "All Types Of Courier, Cargo, Express & Dedicated Fleet Logistics",
         }),
-        dEl("div", { className: "lr-office-line", textContent: `Office : ${supportAddress}` }),
+        dEl("div", { className: "lr-office-line", textContent: `Office Address : ${supportAddress}` }),
+        dEl("div", { className: "lr-office-line", textContent: `Godown Address : ${godownAddress}` }),
         dEl("div", {
           className: "lr-contact-line",
           textContent: `Mob.: ${supportPhone}   Email : ${supportEmail}   WEB : https://falconlogistic.in`,
@@ -310,40 +316,11 @@
       ]),
     ]);
 
-    const lrNo = s.awb || "—";
     const trackingNo = s.tracking_number || s.awb || "—";
     const upperMid = dEl("div", { className: "lr-upper-mid" }, [
-      dEl("div", { className: "lr-risk-title", textContent: riskHeading }),
-      dEl("div", { className: "lr-barcode-wrap" }, [
-        renderCode128Svg(s.awb || "", { height: 34, className: "lr-barcode-svg" }),
-        dEl("div", { className: "lr-barcode-meta" }, [
-          dEl("span", { textContent: `LR No: ${lrNo}` }),
-          dEl("span", { textContent: `Tracking No: ${trackingNo}` }),
-        ]),
-      ]),
-      dEl("div", { className: "lr-ins-heading", textContent: "INSURANCE" }),
-      dEl("div", { className: "lr-insurance-box" }, [
-        dEl("div", { textContent: "The Customer Has Stated That :" }),
-        dEl("div", { textContent: "He Has Not Insured The Consignment OR" }),
-        dEl("div", { textContent: "He Has Insured The Consignment Company" }),
-        dEl("div", { className: "lr-ins-grid" }, [
-          dEl("div", { className: "lr-ins-pair" }, [
-            dEl("span", { textContent: "Policy No. :" }),
-            dEl("span", { className: "lr-ins-rule", "aria-hidden": "true" }),
-          ]),
-          dEl("div", { className: "lr-ins-pair" }, [
-            dEl("span", { textContent: "Date :" }),
-            dEl("span", { className: "lr-ins-rule", "aria-hidden": "true" }),
-          ]),
-          dEl("div", { className: "lr-ins-pair" }, [
-            dEl("span", { textContent: "Amount :" }),
-            dEl("span", { className: "lr-ins-rule", "aria-hidden": "true" }),
-          ]),
-          dEl("div", { className: "lr-ins-pair" }, [
-            dEl("span", { textContent: "Risk :" }),
-            dEl("span", { className: "lr-ins-rule", "aria-hidden": "true" }),
-          ]),
-        ]),
+      dEl("div", { className: "lr-barcode-wrap lr-barcode-hero" }, [
+        renderCode128Svg(s.awb || "", { height: 68, quietModules: 14, moduleScale: 2, className: "lr-barcode-svg" }),
+        dEl("div", { className: "lr-tracking-big", textContent: `Tracking No: ${trackingNo}` }),
       ]),
       dEl("div", {
         className: `lr-copy-banner${isPodCopy ? " is-pod" : ""}`,
@@ -379,22 +356,26 @@
 
     const upperGrid = dEl("div", { className: "lr-upper-grid" }, [upperLeft, upperMid, upperRight]);
 
-    // Consignor & Consignee parties strip
-    const partiesBlock = dEl("div", { className: "lr-parties-block" }, [
-      dEl("div", { className: "lr-party-line" }, [
-        dEl("strong", { textContent: `CONSIGNOR NAME & ADDRESS : ${s.consignor_name || "—"}` }),
+    // Consignor & Consignee side-by-side in one single row (2 separated columns)
+    const partiesBlock = dEl("div", { className: "lr-parties-grid" }, [
+      dEl("div", { className: "lr-party-col" }, [
+        dEl("div", { className: "lr-party-line" }, [
+          dEl("strong", { textContent: `CONSIGNOR : ${s.consignor_name || "—"}` }),
+        ]),
+        dEl("div", { className: "lr-addr-sub" }, [
+          document.createTextNode([consignorAddr, s.consignor_phone ? `Mob: ${s.consignor_phone}` : ""].filter(Boolean).join(" · ") || "—"),
+        ]),
+        dEl("div", { className: "lr-dispatch-line" }, [
+          document.createTextNode(`Dispatch From : ${s.branch || originText}`),
+        ]),
       ]),
-      dEl("div", { className: "lr-addr-sub" }, [
-        document.createTextNode([consignorAddr, s.consignor_phone ? `Mob: ${s.consignor_phone}` : ""].filter(Boolean).join(" · ") || "—"),
-      ]),
-      dEl("div", { className: "lr-dispatch-line" }, [
-        document.createTextNode(`Dispatch From : ${s.branch || originText}`),
-      ]),
-      dEl("div", { className: "lr-party-line" }, [
-        dEl("strong", { textContent: `CONSIGNEE NAME & ADDRESS : ${s.receiver_name || "—"}` }),
-      ]),
-      dEl("div", { className: "lr-addr-sub" }, [
-        document.createTextNode([consigneeAddr, s.receiver_phone ? `Mob: ${s.receiver_phone}` : ""].filter(Boolean).join(" · ") || "—"),
+      dEl("div", { className: "lr-party-col" }, [
+        dEl("div", { className: "lr-party-line" }, [
+          dEl("strong", { textContent: `CONSIGNEE : ${s.receiver_name || "—"}` }),
+        ]),
+        dEl("div", { className: "lr-addr-sub" }, [
+          document.createTextNode([consigneeAddr, s.receiver_phone ? `Mob: ${s.receiver_phone}` : ""].filter(Boolean).join(" · ") || "—"),
+        ]),
       ]),
     ]);
 
@@ -472,32 +453,25 @@
 
     const goodsTable = dEl("table", { className: "lr-goods-table" }, [thead, tbody]);
 
-    // Bottom Strip
-    const sigBlock = isPodCopy
-      ? dEl("div", { className: "lr-sign-cell is-pod" }, [
-          dEl("div", { className: "lr-pod-row" }, [
-            dEl("strong", { textContent: "Receiver's Name :" }),
-            dEl("span", { className: "lr-pod-rule", "aria-hidden": "true" }),
-          ]),
-          dEl("div", { className: "lr-pod-row" }, [
-            dEl("strong", { textContent: "Phone :" }),
-            dEl("span", { className: "lr-pod-rule", "aria-hidden": "true" }),
-          ]),
-          dEl("div", { className: "lr-pod-stamp-box", textContent: "Receiver's Signature & Stamp" }),
-        ])
-      : dEl("div", { className: "lr-sign-cell" }, [
-          dEl("div", { className: "lr-seal-badge" }, [
-            dEl("img", { src: "/static/falcon-logo.png", alt: "", className: "lr-seal-logo" }),
-          ]),
-          dEl("div", { className: "lr-sign-label", textContent: "Signature" }),
-        ]);
+    // Bottom-right Consignee Signature Box on all copies
+    const sigBlock = dEl("div", { className: "lr-sign-cell is-pod" }, [
+      dEl("div", { className: "lr-pod-row" }, [
+        dEl("strong", { textContent: "Receiver's Name :" }),
+        dEl("span", { className: "lr-pod-rule", "aria-hidden": "true" }),
+      ]),
+      dEl("div", { className: "lr-pod-row" }, [
+        dEl("strong", { textContent: "Phone :" }),
+        dEl("span", { className: "lr-pod-rule", "aria-hidden": "true" }),
+      ]),
+      dEl("div", { className: "lr-pod-stamp-box", textContent: "Consignee Signature & Stamp" }),
+    ]);
 
     const footerBlock = dEl("div", { className: "lr-footer-block" }, [
       dEl("div", { className: "lr-footer-left" }, [
         dEl("div", { className: "lr-footer-row" }, [
           dEl("div", {}, [
             dEl("div", {}, [dEl("strong", { textContent: "COURIER : " }), document.createTextNode(`${s.courier_company || "Falcon"} (${s.shipment_mode || "Surface"})`)]),
-            dEl("div", {}, [dEl("strong", { textContent: "GSTIN : " }), document.createTextNode("27ACGPT8526L1ZW")]),
+            dEl("div", {}, [dEl("strong", { textContent: "GSTIN : " }), document.createTextNode("27AEAPV4146C2ZM")]),
           ]),
           dEl("div", {}, [
             dEl("div", { textContent: `CONTENT : ${s.content_type || "NDOX"}` }),

@@ -702,15 +702,11 @@ def validate_shipment_payload(
 
     data["is_fuel_charge_applied"] = 1 if parse_bool(payload.get("is_fuel_charge_applied")) else 0
 
-    # Rate: allowed blank ONLY for 'Credit with quotation'
+    # Freight / Shipment Charge (optional simple block across all booking types)
     try:
         rate = parse_float(payload.get("rate"))
         if rate is None:
-            if data["booking_type"] == "Credit with quotation":
-                data["rate"] = None
-            else:
-                errors["rate"] = "Shipment charge is required unless Booking Type is 'Credit with quotation'."
-                data["rate"] = None
+            data["rate"] = None
         elif rate < 0 or rate > 10000000:
             errors["rate"] = "Shipment charge must be between 0 and 10,000,000."
             data["rate"] = rate

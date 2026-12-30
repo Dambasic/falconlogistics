@@ -1682,7 +1682,6 @@ private fun ShipmentFormDialog(
       consignorCity.isBlank() && consignorPincode.isBlank() -> validationErr = "Sender city or pincode is required."
       receiverName.isBlank() -> validationErr = "Recipient name is required."
       receiverCity.isBlank() && receiverPincode.isBlank() -> validationErr = "Recipient city or pincode is required."
-      bookingType != "Credit with quotation" && rateNum == null -> validationErr = "Charge is required for $bookingType."
       isCod && codNum <= 0 -> validationErr = "Enter valid COD amount."
       else -> {
         validationErr = null
@@ -2223,7 +2222,7 @@ private fun ShipmentFormDialog(
           HorizontalDivider(color = FalconBorder)
           Text("Charges, Product & COD", fontWeight = FontWeight.Bold, color = FalconPurple)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Shipment Charge (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Freight Charge (₹, optional)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
             OutlinedTextField(value = otherCharges, onValueChange = { otherCharges = it }, label = { Text("Other / Hamali (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
           }
           OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Product / Material Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())

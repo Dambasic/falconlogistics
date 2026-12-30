@@ -360,7 +360,7 @@ CREATE TABLE IF NOT EXISTS settings (
     workspace_name TEXT NOT NULL DEFAULT 'Falcon Logistics',
     support_email TEXT NOT NULL DEFAULT 'contact@falconlogistic.in',
     support_phone TEXT NOT NULL DEFAULT '+91 9028 63 7494',
-    support_address TEXT NOT NULL DEFAULT 'Kashish Pride, Spine Road, Moshi, Pune, India - 412105',
+    support_address TEXT NOT NULL DEFAULT 'Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018',
     default_branch TEXT NOT NULL DEFAULT 'Pune',
     default_mode TEXT NOT NULL DEFAULT 'Air',
     default_service TEXT NOT NULL DEFAULT 'Fasttrack',
@@ -557,7 +557,7 @@ POSTGRES_SCHEMA_STATEMENTS = (
         workspace_name TEXT NOT NULL DEFAULT 'Falcon Logistics',
         support_email TEXT NOT NULL DEFAULT 'contact@falconlogistic.in',
         support_phone TEXT NOT NULL DEFAULT '+91 9028 63 7494',
-        support_address TEXT NOT NULL DEFAULT 'Kashish Pride, Spine Road, Moshi, Pune, India - 412105',
+        support_address TEXT NOT NULL DEFAULT 'Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018',
         default_branch TEXT NOT NULL DEFAULT 'Pune',
         default_mode TEXT NOT NULL DEFAULT 'Air',
         default_service TEXT NOT NULL DEFAULT 'Fasttrack',
@@ -798,10 +798,10 @@ def init_db(db_path: str | Path | None = None) -> None:
             if row is None:
                 conn.execute("INSERT INTO settings (id, updated_at) VALUES (1, ?)", (now,))
             else:
-                if "422/2217" in (row["support_address"] or ""):
+                if "422/2217" in (row["support_address"] or "") or "Kashish Pride" in (row["support_address"] or ""):
                     conn.execute(
                         "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
-                        ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
+                        ("Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018", now),
                     )
                 if (row["support_email"] or "").strip().lower() in ("", "fcspmp@gmail.com"):
                     conn.execute(
@@ -885,10 +885,10 @@ def init_db(db_path: str | Path | None = None) -> None:
         if row is None:
             conn.execute("INSERT INTO settings (id, updated_at) VALUES (1, ?)", (now,))
         else:
-            if "422/2217" in (row["support_address"] or ""):
+            if "422/2217" in (row["support_address"] or "") or "Kashish Pride" in (row["support_address"] or ""):
                 conn.execute(
                     "UPDATE settings SET support_address = ?, updated_at = ? WHERE id = 1",
-                    ("Kashish Pride, Spine Road, Moshi, Pune, India - 412105", now),
+                    ("Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018", now),
                 )
             if (row["support_email"] or "").strip().lower() in ("", "fcspmp@gmail.com"):
                 conn.execute(

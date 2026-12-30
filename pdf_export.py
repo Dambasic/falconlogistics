@@ -219,7 +219,8 @@ def generate_invoice_pdf_bytes(
     company = clean_str(cfg.get("workspace_name")) or "Falcon Logistics"
     phone = clean_str(cfg.get("support_phone")) or "+91 9028 63 7494"
     email = clean_str(cfg.get("support_email")) or "contact@falconlogistic.in"
-    address = clean_str(cfg.get("support_address")) or "Kashish Pride, Spine Road, Moshi, Pune, India - 412105"
+    address = clean_str(cfg.get("support_address")) or "Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018"
+    godown_address = "SEC-NO-12, ESW-A-20, SHOP NO-08, PMRDA, BHOSARI, PUNE CITY, PUNE (M Corp.)"
 
     awb = clean_str(s.get("awb")) or "Pending Allocation"
     tracking_no = clean_str(s.get("tracking_number"))
@@ -262,10 +263,11 @@ def generate_invoice_pdf_bytes(
         c.draw_logo(margin + 6, 20, 52, logo_info)
         header_x = margin + 122
 
-    c.text(header_x, 34, company.upper(), size=15.5, bold=True, color=(1.0, 1.0, 1.0))
-    c.text(header_x, 50, address[:72], size=8.3, color=(0.90, 0.89, 0.98))
-    c.text(header_x, 63, f"Mob: {phone}  |  Email: {email}  |  GSTIN: 27ACGPT8526L1ZW", size=8.2, color=(0.90, 0.89, 0.98))
-    c.text(header_x, 76, "https://falconlogistic.in", size=8.2, bold=True, color=coral)
+    c.text(header_x, 30, company.upper(), size=15.0, bold=True, color=(1.0, 1.0, 1.0))
+    c.text(header_x, 44, f"Office: {address}"[:76], size=7.9, color=(0.90, 0.89, 0.98))
+    c.text(header_x, 56, f"Godown: {godown_address}"[:78], size=7.6, color=(0.90, 0.89, 0.98))
+    c.text(header_x, 68, f"Mob: {phone}  |  Email: {email}  |  GSTIN: 27AEAPV4146C2ZM", size=7.9, color=(0.90, 0.89, 0.98))
+    c.text(header_x, 81, "https://falconlogistic.in", size=8.0, bold=True, color=coral)
 
     # Right header document label
     c.text(PAGE_W - margin, 36, "SHIPMENT INVOICE", size=12.5, bold=True, color=(1.0, 1.0, 1.0), align="right")

@@ -293,26 +293,28 @@ object FalconPdfExporter {
       val rightX = margin + frameW - pad
       val contentW = rightX - leftX
 
-      // 1. Letterhead: big logo in top-left corner + centered Falcon title & Kashish Pride address
+      // 1. Letterhead: larger logo in top-left corner + Office & Godown addresses
       if (logoBmp != null) {
-        val maxH = 54f
-        val maxW = 104f
+        val maxH = 66f
+        val maxW = 132f
         val scale = minOf(maxW / logoBmp.width, maxH / logoBmp.height)
         val dw = logoBmp.width * scale
         val dh = logoBmp.height * scale
-        val dst = RectF(leftX, margin + 8f, leftX + dw, margin + 8f + dh)
+        val dst = RectF(leftX, margin + 6f, leftX + dw, margin + 6f + dh)
         c.drawBitmap(logoBmp, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
       }
 
-      val centerX = margin + 115f
-      val centerW = frameW - 230f
-      drawWrapped(c, "SUBJECT TO ${(s.branch.ifBlank { "PUNE" }).uppercase()} JURISDICTION", centerX, margin + 5f, centerW, tp(7.2f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, cfg.workspaceName.uppercase(), centerX, margin + 15f, centerW, tp(15f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, "All Types Of Courier, Cargo, Express & Dedicated Fleet Logistics", centerX, margin + 33f, centerW, tp(7.8f, bold = true, color = coral), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, "Office : ${cfg.supportAddress}", centerX, margin + 44f, centerW, tp(7.3f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, "Mob.: ${cfg.supportPhone}   Email : ${cfg.supportEmail}   WEB : https://falconlogistic.in", centerX, margin + 54f, centerW, tp(7.1f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
+      val centerX = margin + 138f
+      val centerW = frameW - 210f
+      val godownAddr = "SEC-NO-12, ESW-A-20, SHOP NO-08, PMRDA, BHOSARI, PUNE CITY, PUNE (M Corp.)"
+      drawWrapped(c, "SUBJECT TO ${(s.branch.ifBlank { "PUNE" }).uppercase()} JURISDICTION", centerX, margin + 4f, centerW, tp(7.0f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, cfg.workspaceName.uppercase(), centerX, margin + 13f, centerW, tp(15f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "All Types Of Courier, Cargo, Express & Dedicated Fleet Logistics", centerX, margin + 30f, centerW, tp(7.6f, bold = true, color = coral), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "Office Address : ${cfg.supportAddress}", centerX, margin + 41f, centerW, tp(7.1f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "Godown Address : $godownAddr", centerX, margin + 50f, centerW, tp(6.9f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "Mob.: ${cfg.supportPhone}   Email : ${cfg.supportEmail}   WEB : https://falconlogistic.in", centerX, margin + 60f, centerW, tp(7.0f, bold = true, color = purple), Layout.Alignment.ALIGN_CENTER)
 
-      val headBot = margin + 68f
+      val headBot = margin + 74f
       c.drawLine(leftX, headBot, rightX, headBot, strokePaint(0.7f, Color.rgb(210, 206, 232)))
 
       // 2. Upper 3-column grid
@@ -347,34 +349,12 @@ object FalconPdfExporter {
       c.drawRect(col1X, upBot - 34f, col1X + col1W, upBot, strokePaint(1.1f))
       drawWrapped(c, "CONSIGNMENT NOTE\nLR NO : ${s.awb}", col1X + 4f, upBot - 29f, col1W - 8f, tp(8.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
 
-      // Col 2: Risk heading, Barcode, Insurance, Copy banner
-      val riskText = when (s.riskCoverType) {
-        "Client" -> "OWNER RISKS"
-        "No Risk" -> "NO RISK COVER"
-        else -> "CARRIER RISKS"
-      }
-      drawWrapped(c, riskText, col2X, upTop + 2f, col2W, tp(8.8f, bold = true), Layout.Alignment.ALIGN_CENTER)
-      drawBarcode(c, s.awb, col2X + 18f, upTop + 14f, col2W - 36f, 26f)
-      val lrNoText = s.awb.ifBlank { "—" }
+      // Col 2: Large Barcode + Large Tracking No (Carrier Risk, Insurance, and LR No removed)
       val trackNoText = s.trackingNumber.ifBlank { s.awb }.ifBlank { "—" }
-      drawWrapped(c, "LR No: $lrNoText  |  Track: $trackNoText", col2X + 2f, upTop + 42f, col2W - 4f, tp(6.3f, bold = true), Layout.Alignment.ALIGN_CENTER)
-      drawWrapped(c, "INSURANCE", col2X, upTop + 53f, col2W, tp(7.5f, bold = true), Layout.Alignment.ALIGN_CENTER)
+      drawBarcode(c, s.awb, col2X + 10f, upTop + 16f, col2W - 20f, 58f)
+      drawWrapped(c, "Tracking No: $trackNoText", col2X + 2f, upTop + 82f, col2W - 4f, tp(10.5f, bold = true, mono = true), Layout.Alignment.ALIGN_CENTER)
 
-      val insTop = upTop + 67f
-      val insH = 74f
-      c.drawRect(col2X, insTop, col2X + col2W, insTop + insH, strokePaint(1.1f))
-      drawWrapped(
-        c,
-        "The Customer Has Stated That :\nHe Has Not Insured The Consignment OR\nHe Has Insured The Consignment Company",
-        col2X + 6f,
-        insTop + 5f,
-        col2W - 12f,
-        tp(6.6f, bold = true),
-      )
-      drawWrapped(c, "Policy No. : _________   Date : ________", col2X + 6f, insTop + 40f, col2W - 12f, tp(6.6f, bold = true))
-      drawWrapped(c, "Amount : __________   Risk : ________", col2X + 6f, insTop + 55f, col2W - 12f, tp(6.6f, bold = true))
-
-      val bannerTop = upBot - 24f
+      val bannerTop = upBot - 26f
       val bannerFill = Paint().apply {
         color = if (copyLabel == "POD COPY") Color.rgb(243, 241, 251) else Color.rgb(255, 248, 246)
         style = Paint.Style.FILL
@@ -385,9 +365,9 @@ object FalconPdfExporter {
         c,
         copyLabel,
         col2X,
-        bannerTop + 6f,
+        bannerTop + 7f,
         col2W,
-        tp(9f, bold = true, color = if (copyLabel == "POD COPY") purple else red),
+        tp(9.2f, bold = true, color = if (copyLabel == "POD COPY") purple else red),
         Layout.Alignment.ALIGN_CENTER,
       )
 
@@ -419,23 +399,28 @@ object FalconPdfExporter {
         drawWrapped(c, v.ifBlank { "—" }, col3X + 48f, ry + 3f, col3W - 52f, tp(8f, bold = true), Layout.Alignment.ALIGN_CENTER)
       }
 
-      // 3. Consignor & Consignee block
+      // 3. Consignor & Consignee side-by-side in one single row (2 separated columns)
       val partyTop = upBot + 7f
-      c.drawLine(leftX, partyTop - 2f, rightX, partyTop - 2f, strokePaint(0.7f, Color.rgb(210, 206, 232)))
+      val partyH = 44f
+      val halfPartyW = contentW / 2f
+      c.drawRect(leftX, partyTop, rightX, partyTop + partyH, strokePaint(1.1f))
+      c.drawLine(leftX + halfPartyW, partyTop, leftX + halfPartyW, partyTop + partyH, strokePaint(1.1f))
+
       val cAddr = listOf(s.consignorAddress, s.consignorCity, s.consignorState, s.consignorPincode, s.consignorPhone.takeIf { it.isNotBlank() }?.let { "Mob: $it" })
         .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
       val rAddr = listOf(s.receiverAddress, s.receiverCity, s.receiverState, s.receiverPincode, s.receiverPhone.takeIf { it.isNotBlank() }?.let { "Mob: $it" })
         .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
 
-      drawWrapped(c, "CONSIGNOR NAME & ADDRESS : ${s.consignorName}", leftX, partyTop + 2f, contentW, tp(7.6f, bold = true))
-      drawWrapped(c, cAddr.ifBlank { "—" }, leftX, partyTop + 12f, contentW, tp(7.1f))
-      drawWrapped(c, "Dispatch From : ${s.branch.ifBlank { s.consignorCity }}", leftX, partyTop + 23f, contentW, tp(7.1f, bold = true))
-      drawWrapped(c, "CONSIGNEE NAME & ADDRESS : ${s.receiverName}", leftX, partyTop + 34f, contentW, tp(7.6f, bold = true))
-      drawWrapped(c, rAddr.ifBlank { "—" }, leftX, partyTop + 44f, contentW, tp(7.1f))
+      drawWrapped(c, "CONSIGNOR : ${s.consignorName}", leftX + 5f, partyTop + 3f, halfPartyW - 10f, tp(7.5f, bold = true))
+      drawWrapped(c, cAddr.ifBlank { "—" }, leftX + 5f, partyTop + 14f, halfPartyW - 10f, tp(6.7f))
+      drawWrapped(c, "Dispatch From : ${s.branch.ifBlank { s.consignorCity }}", leftX + 5f, partyTop + 33f, halfPartyW - 10f, tp(6.9f, bold = true))
+
+      drawWrapped(c, "CONSIGNEE : ${s.receiverName}", leftX + halfPartyW + 5f, partyTop + 3f, halfPartyW - 10f, tp(7.5f, bold = true))
+      drawWrapped(c, rAddr.ifBlank { "—" }, leftX + halfPartyW + 5f, partyTop + 14f, halfPartyW - 10f, tp(6.7f))
 
       // 4. Goods & Freight Table
-      val tblTop = partyTop + 56f
-      val tblBot = tblTop + 160f
+      val tblTop = partyTop + partyH + 5f
+      val tblBot = tblTop + 158f
       val colW = floatArrayOf(
         contentW * 0.10f,
         contentW * 0.40f,
@@ -498,7 +483,7 @@ object FalconPdfExporter {
       val codFeeStr = if (s.isCod && s.codAmount > 0) String.format(Locale.US, "%.2f", s.codAmount) else ""
       val subTotalStr = totalNum?.let { String.format(Locale.US, "%.2f", it) } ?: ""
       val rows = listOf(
-        "Courier Charges" to (rateNum?.let { String.format(Locale.US, "%.2f", it) } ?: "QUOTATION"),
+        "Courier Charges" to (rateNum?.let { String.format(Locale.US, "%.2f", it) } ?: ""),
         "Fuel Charge" to if (s.isFuelChargeApplied) "Appl." else "",
         "Risk Coverage Charges" to "",
         "To pay Charges" to if (otherNum > 0 && isFod) String.format(Locale.US, "%.2f", otherNum) else "",
@@ -508,7 +493,7 @@ object FalconPdfExporter {
         "CGST" to "",
         "SGST" to "",
         "IGST" to "",
-        "Total" to (totalNum?.let { String.format(Locale.US, "%.2f", it) } ?: "TO BE BILLED"),
+        "Total" to (totalNum?.let { String.format(Locale.US, "%.2f", it) } ?: if (otherNum > 0) String.format(Locale.US, "%.2f", otherNum) else ""),
       )
       val rowH = (tblBot - (tblTop + hdrH)) / rows.size
       rows.forEachIndexed { rIdx, (rLbl, rVal) ->
@@ -533,7 +518,7 @@ object FalconPdfExporter {
       val taxBy = if (s.bookingType == "FOD") "CONSIGNEE" else "CONSIGNOR"
       val invValStr = s.invoiceVal?.let { "Rs. ${formatCleanNum(it)}" } ?: "AS PER INVOICE"
 
-      drawWrapped(c, "COURIER : ${s.courierCompany} (${s.shipmentMode})\nGSTIN : 27ACGPT8526L1ZW", leftX, footTop, fColW, tp(7.2f, bold = true))
+      drawWrapped(c, "COURIER : ${s.courierCompany} (${s.shipmentMode})\nGSTIN : 27AEAPV4146C2ZM", leftX, footTop, fColW, tp(7.2f, bold = true))
       drawWrapped(c, "CONTENT : ${s.contentType}\nSERVICE : ${s.serviceType}", leftX + fColW, footTop, fColW, tp(7.2f, bold = true))
       drawWrapped(c, "TAX PAYABLE BY : $taxBy\nE-WAY BILL NO : ${s.ewayBillNo}", leftX + fColW * 2, footTop, fColW, tp(7.2f, bold = true))
 
@@ -550,21 +535,10 @@ object FalconPdfExporter {
       drawWrapped(c, "Basis Of Booking : ${s.bookingType.uppercase()}", leftX + fColW * 2, footRow2Y, fColW, tp(7.4f, bold = true))
 
       val sigX = rightX - sigW
-      if (copyLabel == "POD COPY") {
-        drawWrapped(c, "Receiver's Name : ________________________", sigX, footTop - 2f, sigW, tp(6.9f, bold = true))
-        drawWrapped(c, "Phone : _________________________________", sigX, footTop + 11f, sigW, tp(6.9f, bold = true))
-        c.drawRect(sigX, footTop + 25f, rightX, footTop + 47f, strokePaint(1f))
-        drawWrapped(c, "Receiver's Signature & Stamp", sigX + 4f, footTop + 31f, sigW - 8f, tp(7.1f, bold = true), Layout.Alignment.ALIGN_CENTER)
-      } else {
-        val sealCx = sigX + sigW / 2f
-        val sealCy = footTop + 16f
-        c.drawCircle(sealCx, sealCy, 17f, strokePaint(1f, purple))
-        if (logoBmp != null) {
-          val sRect = RectF(sealCx - 11f, sealCy - 10f, sealCx + 11f, sealCy + 10f)
-          c.drawBitmap(logoBmp, null, sRect, Paint(Paint.FILTER_BITMAP_FLAG))
-        }
-        drawWrapped(c, "Signature", sigX, footTop + 37f, sigW, tp(7.5f, bold = true), Layout.Alignment.ALIGN_CENTER)
-      }
+      drawWrapped(c, "Receiver's Name : ________________________", sigX, footTop - 2f, sigW, tp(6.9f, bold = true))
+      drawWrapped(c, "Phone : _________________________________", sigX, footTop + 11f, sigW, tp(6.9f, bold = true))
+      c.drawRect(sigX, footTop + 24f, rightX, footTop + 48f, strokePaint(1.1f))
+      drawWrapped(c, "Consignee Signature & Stamp", sigX + 4f, footTop + 31f, sigW - 8f, tp(7.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
 
       drawWrapped(c, "PAGE ${idx + 1} OF ${copies.size}", margin, margin + frameH + 3f, frameW, tp(7f, bold = true, color = Color.DKGRAY), Layout.Alignment.ALIGN_CENTER)
       doc.finishPage(page)

@@ -434,7 +434,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "workspace_name": "Falcon Logistics",
                 "support_email": "contact@falconlogistic.in",
                 "support_phone": "+91 9028 63 7494",
-                "support_address": "Kashish Pride, Spine Road, Moshi, Pune, India - 412105",
+                "support_address": "Shop No 8, Wadhvani Plaza, Pimpri, Pune - 411018",
                 "hero_bg_opacity": 24,
             }
         else:
@@ -1517,8 +1517,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         cleaned = clean_str(awb).upper()
         conn = get_db()
         row = conn.execute(
-            "SELECT * FROM shipments WHERE awb = ? AND archived_at IS NULL",
-            (cleaned,),
+            "SELECT * FROM shipments WHERE (awb = ? OR tracking_number = ?) AND archived_at IS NULL",
+            (cleaned, cleaned),
         ).fetchone()
         if row is None:
             return jsonify({"error": f"No active shipment found for AWB '{cleaned}'."}), 404

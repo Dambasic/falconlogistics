@@ -669,10 +669,39 @@ def test_multibox_dimensions_and_tracking_number(client):
     assert created["box_dimensions"][1]["width"] == 35
     assert created["length"] == 30
 
-    # Lookup works by tracking_number as well as AWB
+    # Lookup works by tracking_number on both public tracker and authenticated AWB scanner
     pub = client.get("/api/public/track/TRK-554433")
     assert pub.status_code == 200
     assert pub.get_json()["awb"] == "LR-998877"
+    scan_by_track = client.get("/api/shipments/by-awb/TRK-554433")
+    assert scan_by_track.status_code == 200
+    assert scan_by_track.get_json()["awb"] == "LR-998877"
+
+    # Freight / rate is optional even on Cash bookings
+    no_rate = client.post(
+        "/api/shipments",
+        json={
+            "awb": "FLC-OPT-FREIGHT",
+            "booking_date": "2026-12-30",
+            "booking_type": "Cash",
+            "shipment_type": "Domestic",
+            "courier_company": "Falcon",
+            "shipment_mode": "Surface",
+            "content_type": "NDOX",
+            "service_type": "Fasttrack",
+            "consignor_name": "Sender Simple",
+            "consignor_city": "Pune",
+            "consignor_pincode": "411018",
+            "receiver_name": "Receiver Simple",
+            "receiver_city": "Mumbai",
+            "receiver_pincode": "400001",
+            "pieces": 1,
+            "actual_weight": 5.0,
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert no_rate.status_code == 201
+    assert no_rate.get_json()["rate"] is None
 
 
 def _pdf_plain_text(pdf_bytes: bytes) -> str:
@@ -788,6 +817,7 @@ def test_multiple_invoices_parcels_pdf_zip_and_validation(client):
     pdf1_text = _pdf_plain_text(pdf_draft.data)
     assert "1223" in pdf1_text
     assert "2,335.00" in pdf1_text
+    assert "27AEAPV4146C2ZM" in pdf1_text
     assert "EWB11002233" in pdf1_text
     assert "EWB11002244" in pdf1_text
     assert "PO-9910-M" in pdf1_text
