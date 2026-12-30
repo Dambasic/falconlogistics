@@ -328,26 +328,23 @@ object FalconPdfExporter {
       val upTop = headBot + 5f
       val upBot = upTop + 178f
 
-      // Col 1: Truck box, Caution, CN/LR box
+      // Col 1: Truck box, Caution (CONSIGNMENT NOTE / LR NO removed)
       c.drawRect(col1X, upTop, col1X + col1W, upTop + 34f, strokePaint(1.1f))
       drawWrapped(c, "TRUCK NO :", col1X + 5f, upTop + 4f, col1W * 0.5f, tp(8.2f, bold = true))
       drawWrapped(c, s.vehicleNumber.ifBlank { "—" }, col1X + 5f, upTop + 4f, col1W - 10f, tp(8.2f, bold = true), Layout.Alignment.ALIGN_OPPOSITE)
       drawWrapped(c, "Vehicle Type :", col1X + 5f, upTop + 18f, col1W * 0.55f, tp(7.4f, bold = true))
       drawWrapped(c, s.vehicleType.ifBlank { "—" }, col1X + 5f, upTop + 18f, col1W - 10f, tp(7.4f, bold = true), Layout.Alignment.ALIGN_OPPOSITE)
 
-      drawWrapped(c, "CAUTION", col1X, upTop + 56f, col1W, tp(8f, bold = true), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "CAUTION", col1X, upTop + 72f, col1W, tp(8.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
       drawWrapped(
         c,
         "The Consignment Will Not Be Delivered Routed / Re-Booked Without Consignee Bank's Written Permission. Will Be Delivered At The Destination.",
         col1X + 4f,
-        upTop + 69f,
+        upTop + 86f,
         col1W - 8f,
-        tp(6.8f, bold = true),
+        tp(7.0f, bold = true),
         Layout.Alignment.ALIGN_CENTER,
       )
-
-      c.drawRect(col1X, upBot - 34f, col1X + col1W, upBot, strokePaint(1.1f))
-      drawWrapped(c, "CONSIGNMENT NOTE\nLR NO : ${s.awb}", col1X + 4f, upBot - 29f, col1W - 8f, tp(8.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
 
       // Col 2: Large Barcode + Large Tracking No (Carrier Risk, Insurance, and LR No removed)
       val trackNoText = s.trackingNumber.ifBlank { s.awb }.ifBlank { "—" }
@@ -399,9 +396,9 @@ object FalconPdfExporter {
         drawWrapped(c, v.ifBlank { "—" }, col3X + 48f, ry + 3f, col3W - 52f, tp(8f, bold = true), Layout.Alignment.ALIGN_CENTER)
       }
 
-      // 3. Consignor & Consignee side-by-side in one single row (2 separated columns)
-      val partyTop = upBot + 7f
-      val partyH = 44f
+      // 3. Consignor & Consignee side-by-side in one compact row (smaller text)
+      val partyTop = upBot + 6f
+      val partyH = 38f
       val halfPartyW = contentW / 2f
       c.drawRect(leftX, partyTop, rightX, partyTop + partyH, strokePaint(1.1f))
       c.drawLine(leftX + halfPartyW, partyTop, leftX + halfPartyW, partyTop + partyH, strokePaint(1.1f))
@@ -411,16 +408,16 @@ object FalconPdfExporter {
       val rAddr = listOf(s.receiverAddress, s.receiverCity, s.receiverState, s.receiverPincode, s.receiverPhone.takeIf { it.isNotBlank() }?.let { "Mob: $it" })
         .filterNotNull().filter { it.isNotBlank() }.joinToString(", ")
 
-      drawWrapped(c, "CONSIGNOR : ${s.consignorName}", leftX + 5f, partyTop + 3f, halfPartyW - 10f, tp(7.5f, bold = true))
-      drawWrapped(c, cAddr.ifBlank { "—" }, leftX + 5f, partyTop + 14f, halfPartyW - 10f, tp(6.7f))
-      drawWrapped(c, "Dispatch From : ${s.branch.ifBlank { s.consignorCity }}", leftX + 5f, partyTop + 33f, halfPartyW - 10f, tp(6.9f, bold = true))
+      drawWrapped(c, "CONSIGNOR : ${s.consignorName}", leftX + 5f, partyTop + 3f, halfPartyW - 10f, tp(6.5f, bold = true))
+      drawWrapped(c, cAddr.ifBlank { "—" }, leftX + 5f, partyTop + 12f, halfPartyW - 10f, tp(5.9f))
+      drawWrapped(c, "Dispatch From : ${s.branch.ifBlank { s.consignorCity }}", leftX + 5f, partyTop + 28f, halfPartyW - 10f, tp(6.0f, bold = true))
 
-      drawWrapped(c, "CONSIGNEE : ${s.receiverName}", leftX + halfPartyW + 5f, partyTop + 3f, halfPartyW - 10f, tp(7.5f, bold = true))
-      drawWrapped(c, rAddr.ifBlank { "—" }, leftX + halfPartyW + 5f, partyTop + 14f, halfPartyW - 10f, tp(6.7f))
+      drawWrapped(c, "CONSIGNEE : ${s.receiverName}", leftX + halfPartyW + 5f, partyTop + 3f, halfPartyW - 10f, tp(6.5f, bold = true))
+      drawWrapped(c, rAddr.ifBlank { "—" }, leftX + halfPartyW + 5f, partyTop + 12f, halfPartyW - 10f, tp(5.9f))
 
       // 4. Goods & Freight Table
       val tblTop = partyTop + partyH + 5f
-      val tblBot = tblTop + 158f
+      val tblBot = tblTop + 150f
       val colW = floatArrayOf(
         contentW * 0.10f,
         contentW * 0.40f,
@@ -535,10 +532,10 @@ object FalconPdfExporter {
       drawWrapped(c, "Basis Of Booking : ${s.bookingType.uppercase()}", leftX + fColW * 2, footRow2Y, fColW, tp(7.4f, bold = true))
 
       val sigX = rightX - sigW
-      drawWrapped(c, "Receiver's Name : ________________________", sigX, footTop - 2f, sigW, tp(6.9f, bold = true))
-      drawWrapped(c, "Phone : _________________________________", sigX, footTop + 11f, sigW, tp(6.9f, bold = true))
-      c.drawRect(sigX, footTop + 24f, rightX, footTop + 48f, strokePaint(1.1f))
-      drawWrapped(c, "Consignee Signature & Stamp", sigX + 4f, footTop + 31f, sigW - 8f, tp(7.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
+      drawWrapped(c, "Receiver's Name : ________________________", sigX, footTop - 2f, sigW, tp(6.8f, bold = true))
+      drawWrapped(c, "Phone : _________________________________", sigX, footTop + 10f, sigW, tp(6.8f, bold = true))
+      c.drawRect(sigX, footTop + 22f, rightX, footTop + 58f, strokePaint(1.2f))
+      drawWrapped(c, "Consignee Signature & Stamp", sigX, footTop + 60f, sigW, tp(7.2f, bold = true), Layout.Alignment.ALIGN_CENTER)
 
       drawWrapped(c, "PAGE ${idx + 1} OF ${copies.size}", margin, margin + frameH + 3f, frameW, tp(7f, bold = true, color = Color.DKGRAY), Layout.Alignment.ALIGN_CENTER)
       doc.finishPage(page)

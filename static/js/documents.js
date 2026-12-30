@@ -310,10 +310,6 @@
             "The Consignment Will Not Be Delivered Routed / Re-Booked Without Consignee Bank's Written Permission. Will Be Delivered At The Destination.",
         }),
       ]),
-      dEl("div", { className: "lr-cn-box" }, [
-        dEl("div", { textContent: "CONSIGNMENT NOTE" }),
-        dEl("div", { textContent: `LR NO : ${s.awb || "—"}` }),
-      ]),
     ]);
 
     const trackingNo = s.tracking_number || s.awb || "—";
@@ -453,7 +449,7 @@
 
     const goodsTable = dEl("table", { className: "lr-goods-table" }, [thead, tbody]);
 
-    // Bottom-right Consignee Signature Box on all copies
+    // Bottom-right Consignee Signature: empty box with caption below
     const sigBlock = dEl("div", { className: "lr-sign-cell is-pod" }, [
       dEl("div", { className: "lr-pod-row" }, [
         dEl("strong", { textContent: "Receiver's Name :" }),
@@ -463,7 +459,8 @@
         dEl("strong", { textContent: "Phone :" }),
         dEl("span", { className: "lr-pod-rule", "aria-hidden": "true" }),
       ]),
-      dEl("div", { className: "lr-pod-stamp-box", textContent: "Consignee Signature & Stamp" }),
+      dEl("div", { className: "lr-pod-empty-signbox", "aria-label": "Consignee signature area" }),
+      dEl("div", { className: "lr-pod-sign-caption", textContent: "Consignee Signature & Stamp" }),
     ]);
 
     const footerBlock = dEl("div", { className: "lr-footer-block" }, [
