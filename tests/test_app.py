@@ -429,9 +429,35 @@ def test_archive_and_permanent_delete_shipment(client):
     created = created_res.get_json()
     sid = created["id"]
 
-    # Active shipment cannot be permanently deleted before archiving
-    premature = client.delete(f"/api/shipments/{sid}", headers={"X-CSRF-Token": csrf})
-    assert premature.status_code == 400
+    # Active shipment can also be deleted directly OR archived first
+    res_auto = client.post(
+        "/api/shipments",
+        data={
+            "awb": "",
+            "booking_date": "2026-12-04",
+            "booking_type": "Cash",
+            "shipment_type": "Domestic",
+            "courier_company": "Falcon",
+            "shipment_mode": "Air",
+            "content_type": "NDOX",
+            "service_type": "Fasttrack",
+            "status": "Booked",
+            "consignor_name": "Auto AWB Sender",
+            "consignor_city": "Pune",
+            "receiver_name": "Auto AWB Receiver",
+            "receiver_city": "Delhi",
+            "pieces": "1",
+            "actual_weight": "1.0",
+        },
+        headers={"X-CSRF-Token": csrf},
+        content_type="multipart/form-data",
+    )
+    assert res_auto.status_code == 201
+    auto_ship = res_auto.get_json()
+    assert auto_ship["awb"].startswith("FLC-")
+    direct_del = client.delete(f"/api/shipments/{auto_ship['id']}", headers={"X-CSRF-Token": csrf})
+    assert direct_del.status_code == 200
+    assert client.get(f"/api/shipments/{auto_ship['id']}").status_code == 404
 
     # Archive first and verify receipt blob exists in DB
     arch = client.post(f"/api/shipments/{sid}/archive", headers={"X-CSRF-Token": csrf})
@@ -965,5 +991,56 @@ VALUE : Rs. 88500
     csp = app_page.headers.get("Content-Security-Policy", "")
     assert "'wasm-unsafe-eval'" in csp
     assert "worker-src 'self' blob:" in csp
+    html = app_page.get_data(as_text=True)
+    assert "sf-receipt-scan-card" not in html
+    assert "sf-scan-consignor-btn" in html
+    assert "sf-scan-receiver-btn" in html
+    assert "addr-scan-dialog" in html
+
+
+def test_parse_shipment_address_endpoint(client) -> None:
+    pub_csrf = _get_csrf(client)
+    unauth = client.post(
+        "/api/shipments/parse-address",
+        json={"ocr_text": "ATLAS COPCO INDIA LTD", "target": "consignor"},
+        headers={"X-CSRF-Token": pub_csrf},
+    )
+    assert unauth.status_code == 401
+
+    csrf = _login_admin(client)
+    consignor_crop = """CONSIGNOR
+ATLAS COPCO INDIA LTD ABDUL QADIR ATTAR
+KWT PIMPRI PUNE 411019, PUNE, Maharashtra, 411019 · Mob: 9819419974
+Dispatch From : Pune"""
+    res1 = client.post(
+        "/api/shipments/parse-address",
+        json={"ocr_text": consignor_crop, "target": "consignor"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res1.status_code == 200
+    ext1 = res1.get_json()["extracted"]
+    assert ext1["name"].startswith("ATLAS COPCO")
+    assert ext1["pincode"] == "411019"
+    assert ext1["phone"] == "9819419974"
+    assert ext1["city"] == "Pune"
+    assert ext1["state"] == "Maharashtra"
+
+    receiver_crop = """TRIDENT PENUMATICS PVT LTD
+2 ND CROSS ROAD COIMBATORE, COIMBATORE, TAMILNADU, 641201 · Mob: 9766600480
+dispatch@trident.example.com"""
+    res2 = client.post(
+        "/api/shipments/parse-address",
+        json={"ocr_text": receiver_crop, "target": "receiver"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert res2.status_code == 200
+    ext2 = res2.get_json()["extracted"]
+    assert ext2["name"] == "TRIDENT PENUMATICS PVT LTD"
+    assert ext2["pincode"] == "641201"
+    assert ext2["phone"] == "9766600480"
+    assert ext2["city"] == "Coimbatore"
+    assert ext2["state"] == "Tamil Nadu"
+    assert ext2["email"] == "dispatch@trident.example.com"
+
 
 

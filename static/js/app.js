@@ -179,8 +179,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Fallback click-outside dismiss only for non-form info dialogs; form dialogs stay safe from accidental loss
   document.getElementById("scan-dialog").addEventListener("close", stopCamera);
-  document.getElementById("shipment-form-dialog").addEventListener("close", () => {
-    if (typeof stopReceiptCamera === "function") stopReceiptCamera();
+  document.getElementById("addr-scan-dialog").addEventListener("close", () => {
+    if (typeof stopAddrCamera === "function") stopAddrCamera();
   });
 
   // ---------- Auth & Navigation ----------
@@ -1712,9 +1712,9 @@ document.addEventListener("DOMContentLoaded", () => {
     editBtn.hidden = !canWrite;
     archBtn.hidden = !canWrite;
     archBtn.textContent = s.archived_at ? "Restore shipment" : "Archive";
-    archBtn.className = s.archived_at ? "btn btn-secondary" : "btn btn-danger";
+    archBtn.className = "btn btn-secondary";
     if (delBtn) {
-      delBtn.hidden = !(canWrite && Boolean(s.archived_at));
+      delBtn.hidden = !canWrite;
     }
   }
 
@@ -1918,16 +1918,14 @@ document.addEventListener("DOMContentLoaded", () => {
         isArchived ? "restore" : "archive",
         isArchived ? "Restore" : "Archive",
         () => promptShipmentArchiveToggle(shipment),
-        isArchived ? "" : "is-danger"
+        ""
       );
-      if (isArchived) {
-        addActionButton(
-          "archive",
-          "Delete permanently",
-          () => promptShipmentPermanentDelete(shipment),
-          "is-danger"
-        );
-      }
+      addActionButton(
+        "archive",
+        "Delete permanently",
+        () => promptShipmentPermanentDelete(shipment),
+        "is-danger"
+      );
     }
 
     const trackItem = el(
@@ -2364,46 +2362,53 @@ document.addEventListener("DOMContentLoaded", () => {
   const sfInvoicesList = document.getElementById("sf-invoices-list");
   const sfParcelsList = document.getElementById("sf-parcels-list");
 
-  const sfScanReceiptCamBtn = document.getElementById("sf-scan-receipt-cam-btn");
-  const sfScanReceiptUploadBtn = document.getElementById("sf-scan-receipt-upload-btn");
-  const sfScanReceiptFile = document.getElementById("sf-scan-receipt-file");
-  const sfScanReceiptMobileCam = document.getElementById("sf-scan-receipt-mobile-cam");
-  const sfScanAttachReceipt = document.getElementById("sf-scan-attach-receipt");
-  const sfReceiptCamWrap = document.getElementById("sf-receipt-cam-wrap");
-  const sfReceiptCamVideo = document.getElementById("sf-receipt-cam-video");
-  const sfReceiptCamCapture = document.getElementById("sf-receipt-cam-capture");
-  const sfReceiptCamClose = document.getElementById("sf-receipt-cam-close");
-  const sfReceiptScanStatus = document.getElementById("sf-receipt-scan-status");
+  const sfScanConsignorBtn = document.getElementById("sf-scan-consignor-btn");
+  const sfScanReceiverBtn = document.getElementById("sf-scan-receiver-btn");
+  const addrScanTitle = document.getElementById("addr-scan-title");
+  const addrCamBtn = document.getElementById("addr-cam-btn");
+  const addrUploadBtn = document.getElementById("addr-upload-btn");
+  const addrUploadFile = document.getElementById("addr-upload-file");
+  const addrMobileCamFile = document.getElementById("addr-mobile-cam-file");
+  const addrCamWrap = document.getElementById("addr-cam-wrap");
+  const addrCamVideo = document.getElementById("addr-cam-video");
+  const addrCamCapture = document.getElementById("addr-cam-capture");
+  const addrCamClose = document.getElementById("addr-cam-close");
+  const addrCropWrap = document.getElementById("addr-crop-wrap");
+  const addrCropStage = document.getElementById("addr-crop-stage");
+  const addrCropCanvas = document.getElementById("addr-crop-canvas");
+  const addrCropBox = document.getElementById("addr-crop-box");
+  const addrCropReset = document.getElementById("addr-crop-reset");
+  const addrCropDone = document.getElementById("addr-crop-done");
+  const addrScanStatus = document.getElementById("addr-scan-status");
 
   let tesseractLoadPromise = null;
   let tesseractWorkerPromise = null;
-  let receiptCamStream = null;
-  let isScanningReceipt = false;
+  let addrCamStream = null;
+  let activeAddrTarget = "consignor";
+  let addrSourceCanvas = null;
+  let addrCropNorm = { x: 0.08, y: 0.15, w: 0.84, h: 0.65 };
+  let isScanningAddress = false;
 
-  function setReceiptScanStatus(msg, tone = "info") {
-    if (!sfReceiptScanStatus) return;
+  function setAddrScanStatus(msg, tone = "info") {
+    if (!addrScanStatus) return;
     if (!msg) {
-      sfReceiptScanStatus.hidden = true;
-      sfReceiptScanStatus.textContent = "";
-      sfReceiptScanStatus.className = "sf-receipt-scan-status";
+      addrScanStatus.hidden = true;
+      addrScanStatus.textContent = "";
+      addrScanStatus.className = "sf-receipt-scan-status";
       return;
     }
-    sfReceiptScanStatus.hidden = false;
-    sfReceiptScanStatus.textContent = msg;
-    sfReceiptScanStatus.className = `sf-receipt-scan-status is-${tone}`;
+    addrScanStatus.hidden = false;
+    addrScanStatus.textContent = msg;
+    addrScanStatus.className = `sf-receipt-scan-status is-${tone}`;
   }
 
-  function stopReceiptCamera() {
-    if (receiptCamStream) {
-      receiptCamStream.getTracks().forEach((t) => t.stop());
-      receiptCamStream = null;
+  function stopAddrCamera() {
+    if (addrCamStream) {
+      addrCamStream.getTracks().forEach((t) => t.stop());
+      addrCamStream = null;
     }
-    if (sfReceiptCamVideo) {
-      sfReceiptCamVideo.srcObject = null;
-    }
-    if (sfReceiptCamWrap) {
-      sfReceiptCamWrap.hidden = true;
-    }
+    if (addrCamVideo) addrCamVideo.srcObject = null;
+    if (addrCamWrap) addrCamWrap.hidden = true;
   }
 
   function ensureTesseractLoaded() {
@@ -2422,11 +2427,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return tesseractLoadPromise;
   }
 
-  async function getReceiptOcrWorker() {
+  async function getAddressOcrWorker() {
     if (tesseractWorkerPromise) return tesseractWorkerPromise;
     const loaded = await ensureTesseractLoaded();
     if (!loaded) {
-      throw new Error("Unable to load the offline receipt scanner library.");
+      throw new Error("Unable to load the offline OCR scanner library.");
     }
     const base = `${window.location.origin}/static/js/vendor/tesseract`;
     tesseractWorkerPromise = window.Tesseract.createWorker("eng", 1, {
@@ -2438,7 +2443,7 @@ document.addEventListener("DOMContentLoaded", () => {
       errorHandler: (err) => {
         tesseractWorkerPromise = null;
         if (window.console && typeof window.console.error === "function") {
-          window.console.error("Receipt OCR worker error:", err);
+          window.console.error("Address OCR worker error:", err);
         }
       },
     }).catch((err) => {
@@ -2448,7 +2453,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return tesseractWorkerPromise;
   }
 
-  async function drawSourceToReceiptCanvas(source) {
+  async function drawSourceToCanvas(source) {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     let srcW = 0;
@@ -2464,17 +2469,17 @@ document.addEventListener("DOMContentLoaded", () => {
       drawable = await new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("Could not decode the selected receipt image."));
+        img.onerror = () => reject(new Error("Could not decode the selected image."));
         img.src = cleanupUrl;
       });
       srcW = drawable.naturalWidth || drawable.width || 1280;
       srcH = drawable.naturalHeight || drawable.height || 720;
     } else {
-      throw new Error("Unsupported image source for receipt scan.");
+      throw new Error("Unsupported image source.");
     }
 
     try {
-      const maxDim = 2000;
+      const maxDim = 2400;
       const scale = Math.min(1, maxDim / Math.max(srcW, srcH, 1));
       canvas.width = Math.max(1, Math.round(srcW * scale));
       canvas.height = Math.max(1, Math.round(srcH * scale));
@@ -2487,255 +2492,303 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function detectReceiptBarcodeFromCanvas(canvas) {
-    if ("BarcodeDetector" in window) {
-      try {
-        const detector = new window.BarcodeDetector({
-          formats: ["code_128", "code_39", "code_93", "ean_13", "qr_code", "itf", "data_matrix"],
-        });
-        const hits = await detector.detect(canvas);
-        if (hits && hits.length && hits[0].rawValue) {
-          return extractScannedCode(hits[0].rawValue);
-        }
-      } catch (_e) {
-        // Fallback to ZXing
-      }
-    }
+  function renderAddrCropBox() {
+    if (!addrCropBox || !addrCropCanvas) return;
+    const rect = addrCropCanvas.getBoundingClientRect();
+    const cw = rect.width || addrCropStage.clientWidth || 1;
+    const ch = rect.height || addrCropStage.clientHeight || 1;
+    const left = Math.round(addrCropNorm.x * cw);
+    const top = Math.round(addrCropNorm.y * ch);
+    const width = Math.max(24, Math.round(addrCropNorm.w * cw));
+    const height = Math.max(24, Math.round(addrCropNorm.h * ch));
+    addrCropBox.style.left = `${left}px`;
+    addrCropBox.style.top = `${top}px`;
+    addrCropBox.style.width = `${width}px`;
+    addrCropBox.style.height = `${height}px`;
+  }
+
+  async function loadImageIntoAddrCropper(source) {
+    setAddrScanStatus("", "info");
     try {
-      const ok = await ensureZxingLoaded();
-      if (ok) {
-        const code = decodeCanvasWithZxing(canvas);
-        if (code) return extractScannedCode(code);
-      }
-    } catch (_e) {
-      // Optional barcode detection; continue with OCR text
-    }
-    return "";
-  }
-
-  function setSelectIfOptionExists(selectEl, val) {
-    if (!selectEl || !val) return;
-    const match = Array.from(selectEl.options).find((o) => o.value.toLowerCase() === String(val).toLowerCase());
-    if (match) selectEl.value = match.value;
-  }
-
-  function applyParsedReceiptToForm(ext, attachedFile = null) {
-    if (!ext || typeof ext !== "object") return;
-    const setVal = (id, v) => {
-      if (v === undefined || v === null || v === "") return;
-      const node = document.getElementById(id);
-      if (node) node.value = String(v);
-    };
-
-    setVal("sf-awb", ext.awb);
-    setVal("sf-tracking-number", ext.tracking_number);
-    setVal("sf-booking-date", ext.booking_date);
-    setSelectIfOptionExists(document.getElementById("sf-booking-type"), ext.booking_type);
-    setVal("sf-courier", ext.courier_company);
-    setSelectIfOptionExists(document.getElementById("sf-mode"), ext.shipment_mode);
-    setSelectIfOptionExists(document.getElementById("sf-content-type"), ext.content_type);
-    setSelectIfOptionExists(document.getElementById("sf-service-type"), ext.service_type);
-    setVal("sf-vehicle-number", ext.vehicle_number);
-    setSelectIfOptionExists(document.getElementById("sf-vehicle-type"), ext.vehicle_type);
-    setVal("sf-branch", ext.branch);
-
-    setVal("sf-consignor-name", ext.consignor_name);
-    setVal("sf-consignor-phone", ext.consignor_phone);
-    setVal("sf-consignor-city", ext.consignor_city);
-    setVal("sf-consignor-pincode", ext.consignor_pincode);
-    setVal("sf-consignor-state", ext.consignor_state);
-    setVal("sf-consignor-address", ext.consignor_address);
-
-    setVal("sf-receiver-name", ext.receiver_name);
-    setVal("sf-receiver-phone", ext.receiver_phone);
-    setVal("sf-receiver-city", ext.receiver_city);
-    setVal("sf-receiver-pincode", ext.receiver_pincode);
-    setVal("sf-receiver-state", ext.receiver_state);
-    setVal("sf-receiver-address", ext.receiver_address);
-
-    if (ext.rate !== undefined && ext.rate !== null && ext.rate !== "") {
-      setVal("sf-rate", ext.rate);
-    }
-    setVal("sf-product-name", ext.product_name);
-
-    if (ext.is_cod !== undefined) {
-      document.getElementById("sf-is-cod").checked = Boolean(ext.is_cod);
-    }
-    if (ext.cod_amount !== undefined && ext.cod_amount !== null) {
-      setVal("sf-cod-amount", ext.cod_amount);
-    }
-
-    if (Array.isArray(ext.invoices) && ext.invoices.length) {
-      sfInvoiceRows = ext.invoices.map((inv) => ({
-        invoice_number: inv.invoice_number ? String(inv.invoice_number) : "",
-        invoice_amount:
-          inv.invoice_amount !== undefined && inv.invoice_amount !== null && Number(inv.invoice_amount) >= 0
-            ? String(inv.invoice_amount)
-            : "",
-        eway_bills:
-          Array.isArray(inv.eway_bills) && inv.eway_bills.length
-            ? inv.eway_bills.map((e) => String(e || ""))
-            : [""],
-      }));
-      renderInvoicesList();
-    }
-
-    if (Array.isArray(ext.parcels) && ext.parcels.length) {
-      sfParcelRows = ext.parcels.map((p) => ({
-        length: p.length !== undefined && p.length !== null ? String(p.length) : "",
-        width: p.width !== undefined && p.width !== null ? String(p.width) : "",
-        height: p.height !== undefined && p.height !== null ? String(p.height) : "",
-        weight_per_box: p.weight_per_box !== undefined && p.weight_per_box !== null ? String(p.weight_per_box) : "",
-        box_count: p.box_count !== undefined && p.box_count !== null ? String(p.box_count) : "1",
-      }));
-      renderParcelsList();
-    }
-
-    syncLiveSummaryUI();
-    syncBookingTypeAndCodUI();
-
-    if (attachedFile && sfScanAttachReceipt && sfScanAttachReceipt.checked && sfReceipt) {
-      try {
-        if (typeof DataTransfer === "function") {
-          const dt = new DataTransfer();
-          dt.items.add(attachedFile);
-          sfReceipt.files = dt.files;
-          document.getElementById("sf-receipt-selected").textContent = `Selected: ${attachedFile.name}`;
-        }
-      } catch (_e) {
-        // Browsers that block DataTransfer assignment still allow manual upload below
-      }
-    }
-  }
-
-  async function processReceiptAutoFill(source, attachableFile = null) {
-    if (isScanningReceipt) return;
-    isScanningReceipt = true;
-    if (sfScanReceiptCamBtn) sfScanReceiptCamBtn.disabled = true;
-    if (sfScanReceiptUploadBtn) sfScanReceiptUploadBtn.disabled = true;
-    if (sfReceiptCamCapture) sfReceiptCamCapture.disabled = true;
-    setReceiptScanStatus("Reading receipt barcode & text (first scan may take a few seconds)...", "info");
-
-    try {
-      const canvas = await drawSourceToReceiptCanvas(source);
-      const barcodeValue = await detectReceiptBarcodeFromCanvas(canvas);
-      const ocrResult = await Promise.race([
-        (async () => {
-          const worker = await getReceiptOcrWorker();
-          return worker.recognize(canvas);
-        })(),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Receipt OCR timed out. Check camera focus or retry.")), 35000)
-        ),
-      ]);
-      const rawText = (ocrResult && ocrResult.data && ocrResult.data.text) || "";
-
-      if (!rawText.trim() && !barcodeValue) {
-        setReceiptScanStatus("Could not read text from this photo. Try a sharper, well-lit image.", "error");
-        return;
-      }
-
-      const parsed = await apiFetch("/api/shipments/parse-receipt", {
-        method: "POST",
-        json: { ocr_text: rawText, barcode_value: barcodeValue },
-      });
-
-      let fileToAttach = attachableFile;
-      if (!fileToAttach) {
-        const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.9));
-        if (blob) {
-          fileToAttach = new File([blob], `receipt-scan-${Date.now()}.jpg`, { type: "image/jpeg" });
-        }
-      }
-
-      applyParsedReceiptToForm(parsed.extracted, fileToAttach);
-      const count = parsed.filled_count || 0;
-      if (count > 0) {
-        setReceiptScanStatus(
-          `Auto-filled ${count} field${count === 1 ? "" : "s"} from receipt. Review the values and click Save Shipment.`,
-          "success"
-        );
-        showToast(`Auto-filled ${count} fields from scanned receipt.`, "success");
-      } else {
-        setReceiptScanStatus("Scanned image, but no matching logistics fields were found. Please enter manually.", "error");
-      }
+      addrSourceCanvas = await drawSourceToCanvas(source);
+      addrCropCanvas.width = addrSourceCanvas.width;
+      addrCropCanvas.height = addrSourceCanvas.height;
+      const ctx = addrCropCanvas.getContext("2d");
+      ctx.drawImage(addrSourceCanvas, 0, 0);
+      addrCropNorm = { x: 0.08, y: 0.15, w: 0.84, h: 0.65 };
+      addrCropWrap.hidden = false;
+      requestAnimationFrame(renderAddrCropBox);
+      setAddrScanStatus("Drag the crop corners over the address area, then click Done.", "info");
     } catch (err) {
-      setReceiptScanStatus(err.message || "Receipt scan failed. Try another photo or enter details manually.", "error");
-    } finally {
-      isScanningReceipt = false;
-      if (sfScanReceiptCamBtn) sfScanReceiptCamBtn.disabled = false;
-      if (sfScanReceiptUploadBtn) sfScanReceiptUploadBtn.disabled = false;
-      if (sfReceiptCamCapture) sfReceiptCamCapture.disabled = false;
+      setAddrScanStatus(err.message || "Could not load photo into cropper.", "error");
     }
   }
 
-  if (sfScanReceiptCamBtn) {
-    sfScanReceiptCamBtn.addEventListener("click", async () => {
+  if (addrCropBox && addrCropStage) {
+    let dragState = null;
+    const minNorm = 0.08;
+
+    addrCropBox.addEventListener("pointerdown", (e) => {
+      if (!addrSourceCanvas) return;
+      e.preventDefault();
+      const handleEl = e.target.closest("[data-handle]");
+      const mode = handleEl ? handleEl.getAttribute("data-handle") : "move";
+      const rect = addrCropCanvas.getBoundingClientRect();
+      dragState = {
+        mode,
+        startX: e.clientX,
+        startY: e.clientY,
+        stageW: rect.width || 1,
+        stageH: rect.height || 1,
+        init: { ...addrCropNorm },
+        pointerId: e.pointerId,
+      };
+      if (addrCropBox.setPointerCapture) {
+        try {
+          addrCropBox.setPointerCapture(e.pointerId);
+        } catch (_err) {
+          // Ignore if synthetic event without pointerId
+        }
+      }
+    });
+
+    addrCropBox.addEventListener("pointermove", (e) => {
+      if (!dragState) return;
+      const dx = (e.clientX - dragState.startX) / dragState.stageW;
+      const dy = (e.clientY - dragState.startY) / dragState.stageH;
+      const { x, y, w, h } = dragState.init;
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+      if (dragState.mode === "move") {
+        addrCropNorm = {
+          x: clamp(x + dx, 0, 1 - w),
+          y: clamp(y + dy, 0, 1 - h),
+          w,
+          h,
+        };
+      } else {
+        let nx = x;
+        let ny = y;
+        let nw = w;
+        let nh = h;
+        if (dragState.mode.includes("w")) {
+          const nextX = clamp(x + dx, 0, x + w - minNorm);
+          nw = w + (x - nextX);
+          nx = nextX;
+        }
+        if (dragState.mode.includes("e")) {
+          nw = clamp(w + dx, minNorm, 1 - nx);
+        }
+        if (dragState.mode.includes("n")) {
+          const nextY = clamp(y + dy, 0, y + h - minNorm);
+          nh = h + (y - nextY);
+          ny = nextY;
+        }
+        if (dragState.mode.includes("s")) {
+          nh = clamp(h + dy, minNorm, 1 - ny);
+        }
+        addrCropNorm = { x: nx, y: ny, w: nw, h: nh };
+      }
+      renderAddrCropBox();
+    });
+
+    const endDrag = (e) => {
+      if (!dragState) return;
+      if (addrCropBox.releasePointerCapture && e.pointerId !== undefined) {
+        try {
+          addrCropBox.releasePointerCapture(e.pointerId);
+        } catch (_err) {
+          // Ignore
+        }
+      }
+      dragState = null;
+    };
+    addrCropBox.addEventListener("pointerup", endDrag);
+    addrCropBox.addEventListener("pointercancel", endDrag);
+    window.addEventListener("resize", () => {
+      if (!addrCropWrap.hidden) renderAddrCropBox();
+    });
+  }
+
+  function applyParsedAddressToTarget(target, ext) {
+    if (!ext || typeof ext !== "object") return;
+    const prefix = target === "receiver" ? "sf-receiver" : "sf-consignor";
+    const setVal = (suffix, val) => {
+      if (!val) return;
+      const input = document.getElementById(`${prefix}-${suffix}`);
+      if (input) input.value = String(val);
+    };
+    setVal("name", ext.name);
+    setVal("phone", ext.phone);
+    setVal("email", ext.email);
+    setVal("city", ext.city);
+    setVal("pincode", ext.pincode);
+    setVal("state", ext.state);
+    setVal("address", ext.address);
+  }
+
+  function openAddressScanner(target) {
+    activeAddrTarget = target === "receiver" ? "receiver" : "consignor";
+    stopAddrCamera();
+    addrSourceCanvas = null;
+    if (addrCropWrap) addrCropWrap.hidden = true;
+    setAddrScanStatus("", "info");
+    if (addrScanTitle) {
+      addrScanTitle.textContent =
+        activeAddrTarget === "receiver"
+          ? "Scan & Crop Recipient (Consignee) Address"
+          : "Scan & Crop Sender (Consignor) Address";
+    }
+    openDialog("addr-scan-dialog");
+  }
+
+  if (sfScanConsignorBtn) {
+    sfScanConsignorBtn.addEventListener("click", () => openAddressScanner("consignor"));
+  }
+  if (sfScanReceiverBtn) {
+    sfScanReceiverBtn.addEventListener("click", () => openAddressScanner("receiver"));
+  }
+
+  if (addrCamBtn) {
+    addrCamBtn.addEventListener("click", async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        if (sfScanReceiptMobileCam) sfScanReceiptMobileCam.click();
+        if (addrMobileCamFile) addrMobileCamFile.click();
         return;
       }
       try {
-        stopReceiptCamera();
-        setReceiptScanStatus("Starting camera for receipt capture...", "info");
-        receiptCamStream = await navigator.mediaDevices.getUserMedia({
+        stopAddrCamera();
+        if (addrCropWrap) addrCropWrap.hidden = true;
+        setAddrScanStatus("Starting camera...", "info");
+        addrCamStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
           audio: false,
         });
-        sfReceiptCamVideo.srcObject = receiptCamStream;
-        await sfReceiptCamVideo.play();
-        sfReceiptCamWrap.hidden = false;
-        setReceiptScanStatus("Frame the whole receipt clearly inside the box and tap Capture & Scan Receipt.", "info");
+        addrCamVideo.srcObject = addrCamStream;
+        await addrCamVideo.play();
+        addrCamWrap.hidden = false;
+        setAddrScanStatus("Point at the address and click Capture Photo to crop.", "info");
       } catch (_err) {
-        stopReceiptCamera();
-        if (sfScanReceiptMobileCam) {
-          setReceiptScanStatus("Live camera unavailable; opening camera photo picker...", "info");
-          sfScanReceiptMobileCam.click();
+        stopAddrCamera();
+        if (addrMobileCamFile) {
+          setAddrScanStatus("Opening device camera photo picker...", "info");
+          addrMobileCamFile.click();
         } else {
-          setReceiptScanStatus("Camera permission denied or unavailable. Use Upload Receipt Photo instead.", "error");
+          setAddrScanStatus("Camera unavailable or denied. Use Upload Photo instead.", "error");
         }
       }
     });
   }
 
-  if (sfReceiptCamClose) {
-    sfReceiptCamClose.addEventListener("click", () => {
-      stopReceiptCamera();
-      setReceiptScanStatus("", "info");
+  if (addrCamClose) {
+    addrCamClose.addEventListener("click", () => {
+      stopAddrCamera();
+      setAddrScanStatus("", "info");
     });
   }
 
-  if (sfReceiptCamCapture) {
-    sfReceiptCamCapture.addEventListener("click", async () => {
-      if (!sfReceiptCamVideo || !sfReceiptCamVideo.videoWidth) {
-        setReceiptScanStatus("Camera feed is still loading. Wait a moment and capture again.", "error");
+  if (addrCamCapture) {
+    addrCamCapture.addEventListener("click", async () => {
+      if (!addrCamVideo || !addrCamVideo.videoWidth) {
+        setAddrScanStatus("Camera feed is still starting. Wait a moment.", "error");
         return;
       }
-      const captureCanvas = await drawSourceToReceiptCanvas(sfReceiptCamVideo);
-      const blob = await new Promise((res) => captureCanvas.toBlob(res, "image/jpeg", 0.92));
-      stopReceiptCamera();
-      const capturedFile = blob ? new File([blob], `camera-receipt-${Date.now()}.jpg`, { type: "image/jpeg" }) : null;
-      await processReceiptAutoFill(blob || captureCanvas, capturedFile);
+      const frame = await drawSourceToCanvas(addrCamVideo);
+      stopAddrCamera();
+      addrSourceCanvas = frame;
+      addrCropCanvas.width = frame.width;
+      addrCropCanvas.height = frame.height;
+      addrCropCanvas.getContext("2d").drawImage(frame, 0, 0);
+      addrCropNorm = { x: 0.08, y: 0.15, w: 0.84, h: 0.65 };
+      addrCropWrap.hidden = false;
+      requestAnimationFrame(renderAddrCropBox);
+      setAddrScanStatus("Crop tightly around the address block, then click Done.", "info");
     });
   }
 
-  if (sfScanReceiptUploadBtn && sfScanReceiptFile) {
-    sfScanReceiptUploadBtn.addEventListener("click", () => sfScanReceiptFile.click());
-    sfScanReceiptFile.addEventListener("change", async () => {
-      const f = sfScanReceiptFile.files && sfScanReceiptFile.files[0];
-      sfScanReceiptFile.value = "";
+  if (addrUploadBtn && addrUploadFile) {
+    addrUploadBtn.addEventListener("click", () => addrUploadFile.click());
+    addrUploadFile.addEventListener("change", async () => {
+      const f = addrUploadFile.files && addrUploadFile.files[0];
+      addrUploadFile.value = "";
       if (!f) return;
-      stopReceiptCamera();
-      await processReceiptAutoFill(f, f);
+      stopAddrCamera();
+      await loadImageIntoAddrCropper(f);
     });
   }
 
-  if (sfScanReceiptMobileCam) {
-    sfScanReceiptMobileCam.addEventListener("change", async () => {
-      const f = sfScanReceiptMobileCam.files && sfScanReceiptMobileCam.files[0];
-      sfScanReceiptMobileCam.value = "";
+  if (addrMobileCamFile) {
+    addrMobileCamFile.addEventListener("change", async () => {
+      const f = addrMobileCamFile.files && addrMobileCamFile.files[0];
+      addrMobileCamFile.value = "";
       if (!f) return;
-      await processReceiptAutoFill(f, f);
+      await loadImageIntoAddrCropper(f);
+    });
+  }
+
+  if (addrCropReset) {
+    addrCropReset.addEventListener("click", () => {
+      addrCropNorm = { x: 0.03, y: 0.03, w: 0.94, h: 0.94 };
+      renderAddrCropBox();
+    });
+  }
+
+  if (addrCropDone) {
+    addrCropDone.addEventListener("click", async () => {
+      if (!addrSourceCanvas || isScanningAddress) return;
+      isScanningAddress = true;
+      addrCropDone.disabled = true;
+      addrCamBtn.disabled = true;
+      addrUploadBtn.disabled = true;
+      setAddrScanStatus("Reading cropped address text (first scan may take a few seconds)...", "info");
+
+      try {
+        const sx = Math.max(0, Math.round(addrCropNorm.x * addrSourceCanvas.width));
+        const sy = Math.max(0, Math.round(addrCropNorm.y * addrSourceCanvas.height));
+        const sw = Math.max(16, Math.round(addrCropNorm.w * addrSourceCanvas.width));
+        const sh = Math.max(16, Math.round(addrCropNorm.h * addrSourceCanvas.height));
+
+        // Upscale small cropped regions so Tesseract reads fine printed address text accurately
+        const minTargetW = 900;
+        const scale = sw < minTargetW ? Math.min(3, minTargetW / sw) : 1;
+        const cropCanvas = document.createElement("canvas");
+        cropCanvas.width = Math.max(1, Math.round(sw * scale));
+        cropCanvas.height = Math.max(1, Math.round(sh * scale));
+        const cctx = cropCanvas.getContext("2d");
+        cctx.fillStyle = "#ffffff";
+        cctx.fillRect(0, 0, cropCanvas.width, cropCanvas.height);
+        cctx.drawImage(addrSourceCanvas, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+
+        const ocrResult = await Promise.race([
+          (async () => {
+            const worker = await getAddressOcrWorker();
+            return worker.recognize(cropCanvas);
+          })(),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("Address scan timed out. Please retry with a clearer crop.")), 35000)
+          ),
+        ]);
+        const rawText = (ocrResult && ocrResult.data && ocrResult.data.text) || "";
+        if (!rawText.trim()) {
+          setAddrScanStatus("No readable text in the cropped region. Adjust the crop and try again.", "error");
+          return;
+        }
+
+        const parsed = await apiFetch("/api/shipments/parse-address", {
+          method: "POST",
+          json: { ocr_text: rawText, target: activeAddrTarget },
+        });
+        applyParsedAddressToTarget(activeAddrTarget, parsed.extracted);
+        const label = activeAddrTarget === "receiver" ? "Recipient (Consignee)" : "Sender (Consignor)";
+        showToast(`Auto-filled ${label} address (${parsed.filled_count} fields).`, "success");
+        closeDialog("addr-scan-dialog");
+      } catch (err) {
+        setAddrScanStatus(err.message || "Address scan failed. Retry or enter manually.", "error");
+      } finally {
+        isScanningAddress = false;
+        addrCropDone.disabled = false;
+        addrCamBtn.disabled = false;
+        addrUploadBtn.disabled = false;
+      }
     });
   }
 
@@ -3260,10 +3313,14 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("sf-receipt-selected").textContent = file ? `Selected: ${file.name}` : "";
   });
 
-  document.getElementById("sf-gen-awb").addEventListener("click", () => {
+  function generateAutoAwb() {
     const stamp = Date.now().toString().slice(-6);
     const rand = Math.floor(100 + Math.random() * 900);
-    document.getElementById("sf-awb").value = `FLC-${stamp}${rand}`;
+    return `FLC-${stamp}${rand}`;
+  }
+
+  document.getElementById("sf-gen-awb").addEventListener("click", () => {
+    document.getElementById("sf-awb").value = generateAutoAwb();
   });
 
   document.getElementById("sf-pickup-preset").addEventListener("change", (e) => {
@@ -3286,10 +3343,28 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  function resolveShipmentFieldInput(field) {
+    let input = shipmentForm.querySelector(`[name="${field}"]`);
+    if (input) return input;
+    const invM = String(field).match(/^invoice_(\d+)_(number|amount|eway_bills)$/);
+    if (invM) {
+      const idx = invM[1];
+      if (invM[2] === "number") return document.getElementById(`sf-inv-no-${idx}`);
+      if (invM[2] === "amount") return document.getElementById(`sf-inv-amt-${idx}`);
+      return document.getElementById(`sf-inv-ewb-${idx}-0`);
+    }
+    const parM = String(field).match(/^parcel_(\d+)_(length|width|height|weight|boxes)$/);
+    if (parM) {
+      const col = parM[2] === "weight" ? "weight" : parM[2];
+      return document.getElementById(`sf-parcel-${parM[1]}-${col}`);
+    }
+    return null;
+  }
+
   function showShipmentFormFieldErrors(fields) {
     let firstInput = null;
     Object.entries(fields || {}).forEach(([field, msg]) => {
-      const input = shipmentForm.querySelector(`[name="${field}"]`);
+      const input = resolveShipmentFieldInput(field);
       if (input) {
         input.setAttribute("aria-invalid", "true");
         if (!firstInput) firstInput = input;
@@ -3300,13 +3375,18 @@ document.addEventListener("DOMContentLoaded", () => {
         errSpan.hidden = false;
       }
     });
-    if (firstInput) firstInput.focus();
+    if (firstInput) {
+      firstInput.scrollIntoView({ behavior: "smooth", block: "center" });
+      try {
+        firstInput.focus({ preventScroll: true });
+      } catch (_e) {
+        firstInput.focus();
+      }
+    }
   }
 
   function openShipmentForm(existing = null, prefillAwb = "") {
     clearShipmentFormErrors();
-    stopReceiptCamera();
-    setReceiptScanStatus("", "info");
     shipmentForm.reset();
     state.editingShipmentId = existing ? existing.id : null;
     document.getElementById("shipment-form-title").textContent = existing ? `Edit ${existing.awb}` : "Create Shipment";
@@ -3323,7 +3403,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const defs = state.settings || {};
 
-    document.getElementById("sf-awb").value = existing ? existing.awb : prefillAwb;
+    document.getElementById("sf-awb").value = existing ? existing.awb : (prefillAwb || generateAutoAwb());
     document.getElementById("sf-booking-date").value = existing ? existing.booking_date : todayIso;
     document.getElementById("sf-booking-type").value = existing ? existing.booking_type : "Cash";
     document.getElementById("sf-shipment-type").value = existing ? existing.shipment_type : "Domestic";
@@ -3462,8 +3542,10 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     if (Object.keys(clientErrors).length) {
       const formErr = document.getElementById("shipment-form-error");
-      formErr.textContent = "Please fix the highlighted invoice and parcel dimension fields.";
+      const firstSpecific = Object.values(clientErrors)[0] || "Please fix the highlighted fields.";
+      formErr.textContent = firstSpecific;
       formErr.hidden = false;
+      showToast(firstSpecific, "error");
       showShipmentFormFieldErrors(clientErrors);
       return;
     }
@@ -3504,8 +3586,10 @@ document.addEventListener("DOMContentLoaded", () => {
       refreshActiveViews();
     } catch (err) {
       const formErr = document.getElementById("shipment-form-error");
-      formErr.textContent = err.message;
+      const firstSpecific = (err.fields && Object.values(err.fields)[0]) || err.message;
+      formErr.textContent = firstSpecific;
       formErr.hidden = false;
+      showToast(firstSpecific, "error");
       showShipmentFormFieldErrors(err.fields);
     } finally {
       isSubmittingShipment = false;
@@ -3514,6 +3598,13 @@ document.addEventListener("DOMContentLoaded", () => {
       clearBtn.disabled = false;
     }
   }
+
+  shipmentForm.addEventListener("input", (e) => {
+    const tgt = e.target;
+    if (tgt && tgt.hasAttribute && tgt.hasAttribute("aria-invalid")) {
+      tgt.removeAttribute("aria-invalid");
+    }
+  });
 
   shipmentForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -3547,8 +3638,6 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("sf-risk-cover").value = "Company";
         document.getElementById("sf-other-charges").value = 0;
         document.getElementById("sf-receipt-selected").textContent = "";
-        stopReceiptCamera();
-        setReceiptScanStatus("", "info");
         sfInvoiceRows = [{ invoice_number: "", invoice_amount: "", eway_bills: [""] }];
         sfParcelRows = [{ length: "", width: "", height: "", weight_per_box: "", box_count: "1" }];
         renderInvoicesList();

@@ -7,7 +7,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Operations Workspace | Falcon Logistics</title>
   <link rel="icon" type="image/png" href="/static/falcon-logo-sm.png">
-  <link rel="stylesheet" href="/static/css/styles.min.css?v=29">
+  <link rel="stylesheet" href="/static/css/styles.min.css?v=31">
 </head>
 <body>
   <a href="#ops-main" class="skip-link visually-hidden">Skip to workspace content</a>
@@ -625,8 +625,8 @@
       <a id="detail-public-link" href="/track" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Tracking</a>
       <button type="button" id="detail-invoice-btn" class="btn btn-secondary">Invoice</button>
       <button type="button" id="detail-billt-btn" class="btn btn-secondary">Bill-T</button>
-      <button type="button" id="detail-archive-btn" class="btn btn-danger">Archive</button>
-      <button type="button" id="detail-delete-btn" class="btn btn-danger" hidden>Delete permanently</button>
+      <button type="button" id="detail-archive-btn" class="btn btn-secondary">Archive</button>
+      <button type="button" id="detail-delete-btn" class="btn btn-danger" hidden>Delete</button>
       <button type="button" id="detail-edit-btn" class="btn btn-primary">Edit shipment</button>
     </div>
   </dialog>
@@ -653,38 +653,11 @@
       <div class="dialog-body">
         <div id="shipment-form-error" class="alert alert-error" style="margin-bottom: 1rem;" role="alert" hidden></div>
 
-        <div id="sf-receipt-scan-card" class="sf-receipt-scan-card">
-          <div class="sf-receipt-scan-head">
-            <div>
-              <strong>Quick Receipt Auto-Fill</strong>
-              <p class="sf-receipt-scan-hint">Scan a printed receipt / Bill-T with your camera or upload a photo to auto-fill all fields below.</p>
-            </div>
-            <div class="sf-receipt-scan-actions">
-              <button type="button" id="sf-scan-receipt-cam-btn" class="btn btn-primary btn-sm">Scan Receipt (Camera)</button>
-              <button type="button" id="sf-scan-receipt-upload-btn" class="btn btn-secondary btn-sm">Upload Receipt Photo</button>
-              <input type="file" id="sf-scan-receipt-file" accept="image/*" hidden>
-              <input type="file" id="sf-scan-receipt-mobile-cam" accept="image/*" capture="environment" hidden>
-            </div>
-          </div>
-          <label class="checkbox-field sf-receipt-attach-check">
-            <input type="checkbox" id="sf-scan-attach-receipt" checked>
-            <span>Also attach scanned photo as customer-visible receipt</span>
-          </label>
-          <div id="sf-receipt-cam-wrap" class="sf-receipt-cam-wrap" hidden>
-            <video id="sf-receipt-cam-video" playsinline autoplay muted></video>
-            <div class="sf-receipt-cam-actions">
-              <button type="button" id="sf-receipt-cam-capture" class="btn btn-accent">Capture &amp; Scan Receipt</button>
-              <button type="button" id="sf-receipt-cam-close" class="btn btn-ghost btn-sm">Cancel Camera</button>
-            </div>
-          </div>
-          <div id="sf-receipt-scan-status" class="sf-receipt-scan-status" role="status" aria-live="polite" hidden></div>
-        </div>
-
         <div class="form-grid-3">
           <div class="field">
-            <label for="sf-awb">AWB number <span class="req-mark">*</span></label>
+            <label for="sf-awb">AWB number (auto-generated if blank)</label>
             <div class="sf-awb-row">
-              <input type="text" id="sf-awb" name="awb" class="awb-mono" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
+              <input type="text" id="sf-awb" name="awb" class="awb-mono" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="Auto-generated">
               <button type="button" id="sf-gen-awb" class="btn btn-secondary btn-sm">Auto</button>
             </div>
             <span class="field-error" data-error-for="awb" hidden></span>
@@ -810,7 +783,12 @@
               </div>
             </div>
             <div class="field" style="margin-bottom: 0;">
-              <label for="sf-consignor-address">Address</label>
+              <div class="sf-addr-label-row">
+                <label for="sf-consignor-address">Address</label>
+                <button type="button" id="sf-scan-consignor-btn" class="btn btn-secondary btn-xs sf-addr-scan-btn" data-addr-target="consignor">
+                  Scan Address
+                </button>
+              </div>
               <textarea id="sf-consignor-address" name="consignor_address"></textarea>
             </div>
           </fieldset>
@@ -857,7 +835,12 @@
               </div>
             </div>
             <div class="field" style="margin-bottom: 0;">
-              <label for="sf-receiver-address">Address</label>
+              <div class="sf-addr-label-row">
+                <label for="sf-receiver-address">Address</label>
+                <button type="button" id="sf-scan-receiver-btn" class="btn btn-secondary btn-xs sf-addr-scan-btn" data-addr-target="receiver">
+                  Scan Address
+                </button>
+              </div>
               <textarea id="sf-receiver-address" name="receiver_address"></textarea>
             </div>
           </fieldset>
@@ -1218,9 +1201,56 @@
     <div id="doc-print-sheet" class="doc-print-sheet"></div>
   </dialog>
 
+  <!-- Dialog: Scan & Crop Address -->
+  <dialog id="addr-scan-dialog" class="falcon-dialog dialog-md" aria-labelledby="addr-scan-title">
+    <div class="dialog-head">
+      <h1 id="addr-scan-title">Scan &amp; Crop Address</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="addr-scan-dialog">Close</button>
+    </div>
+    <div class="dialog-body">
+      <p id="addr-scan-subtitle" style="margin: 0 0 0.75rem; font-size: 0.9rem; color: var(--ink-secondary);">
+        Capture or upload a photo, crop tightly around the address block, then tap <strong>Done</strong> to auto-fill.
+      </p>
+
+      <div class="addr-source-actions">
+        <button type="button" id="addr-cam-btn" class="btn btn-primary btn-sm">Open Camera</button>
+        <button type="button" id="addr-upload-btn" class="btn btn-secondary btn-sm">Upload Photo</button>
+        <input type="file" id="addr-upload-file" accept="image/*" hidden>
+        <input type="file" id="addr-mobile-cam-file" accept="image/*" capture="environment" hidden>
+      </div>
+
+      <div id="addr-cam-wrap" class="sf-receipt-cam-wrap" hidden>
+        <video id="addr-cam-video" playsinline autoplay muted></video>
+        <div class="sf-receipt-cam-actions">
+          <button type="button" id="addr-cam-capture" class="btn btn-accent">Capture Photo</button>
+          <button type="button" id="addr-cam-close" class="btn btn-ghost btn-sm">Cancel Camera</button>
+        </div>
+      </div>
+
+      <div id="addr-crop-wrap" class="addr-crop-wrap" hidden>
+        <div class="addr-crop-hint">Drag inside the frame or pull any corner handle to crop only the address text.</div>
+        <div id="addr-crop-stage" class="addr-crop-stage">
+          <canvas id="addr-crop-canvas"></canvas>
+          <div id="addr-crop-box" class="addr-crop-box" role="region" aria-label="Address crop region">
+            <span class="addr-crop-handle is-nw" data-handle="nw" aria-hidden="true"></span>
+            <span class="addr-crop-handle is-ne" data-handle="ne" aria-hidden="true"></span>
+            <span class="addr-crop-handle is-sw" data-handle="sw" aria-hidden="true"></span>
+            <span class="addr-crop-handle is-se" data-handle="se" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div class="addr-crop-controls">
+          <button type="button" id="addr-crop-reset" class="btn btn-secondary btn-sm">Reset Crop</button>
+          <button type="button" id="addr-crop-done" class="btn btn-primary">Done — Scan Address</button>
+        </div>
+      </div>
+
+      <div id="addr-scan-status" class="sf-receipt-scan-status" role="status" aria-live="polite" hidden></div>
+    </div>
+  </dialog>
+
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
   <script src="/static/js/stepper.min.js?v=6" defer></script>
-  <script src="/static/js/app.min.js?v=28" defer></script>
+  <script src="/static/js/app.min.js?v=31" defer></script>
 </body>
 </html>

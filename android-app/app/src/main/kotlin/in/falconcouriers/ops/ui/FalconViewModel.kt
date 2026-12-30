@@ -63,6 +63,8 @@ data class FalconUiState(
   val isLoadingScan: Boolean = false,
   val showCreateSheet: Boolean = false,
   val editingShipment: ShipmentDetail? = null,
+  val shipmentFormFieldErrors: Map<String, String> = emptyMap(),
+  val shipmentFormErrorText: String? = null,
   val authError: String? = null,
   val isSigningIn: Boolean = false,
   val publicTrackResult: PublicTrackingResult? = null,
@@ -336,23 +338,53 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun openCreateShipment() {
-    _ui.update { it.copy(showCreateSheet = true, editingShipment = null) }
+    _ui.update {
+      it.copy(
+        showCreateSheet = true,
+        editingShipment = null,
+        shipmentFormFieldErrors = emptyMap(),
+        shipmentFormErrorText = null,
+      )
+    }
   }
 
   fun openEditShipment(shipment: ShipmentDetail) {
-    _ui.update { it.copy(showCreateSheet = true, editingShipment = shipment) }
+    _ui.update {
+      it.copy(
+        showCreateSheet = true,
+        editingShipment = shipment,
+        shipmentFormFieldErrors = emptyMap(),
+        shipmentFormErrorText = null,
+      )
+    }
   }
 
   fun closeCreateShipment() {
-    _ui.update { it.copy(showCreateSheet = false, editingShipment = null) }
+    _ui.update {
+      it.copy(
+        showCreateSheet = false,
+        editingShipment = null,
+        shipmentFormFieldErrors = emptyMap(),
+        shipmentFormErrorText = null,
+      )
+    }
   }
 
-  fun saveShipment(
-    editingId: Int?,
-    draft: CreateShipmentDraft,
-    receiptUri: Uri? = null,
-    receiptContext: Context? = null,
-  ) {
+  fun clearShipmentFieldError(fieldKey: String) {
+    _ui.update { state ->
+      if (state.shipmentFormFieldErrors.isEmpty() && state.shipmentFormErrorText == null) {
+        state
+      } else {
+        state.copy(
+          shipmentFormFieldErrors = state.shipmentFormFieldErrors - fieldKey,
+          shipmentFormErrorText = if ((state.shipmentFormFieldErrors - fieldKey).isEmpty()) null else state.shipmentFormErrorText,
+        )
+      }
+    }
+  }
+
+  fun saveShipment(editingId: Int?, draft: CreateShipmentDraft) {
+    _ui.update { it.copy(shipmentFormFieldErrors = emptyMap(), shipmentFormErrorText = null) }
     viewModelScope.launch {
       try {
         val saved = if (editingId != null) {
@@ -369,15 +401,22 @@ class FalconViewModel(application: Application) : AndroidViewModel(application) 
           state.copy(
             showCreateSheet = false,
             editingShipment = null,
+            shipmentFormFieldErrors = emptyMap(),
+            shipmentFormErrorText = null,
             selectedShipment = if (editingId == null || state.selectedShipment?.id == saved.id) saved else state.selectedShipment,
             scannedShipment = if (state.scannedShipment?.id == saved.id) saved else state.scannedShipment,
             toastMessage = "$verb ${saved.awb} (${saved.totalBoxes} boxes · ${saved.totalWeight} kg)",
           )
         }
-        if (receiptUri != null && receiptContext != null) {
-          uploadReceiptFromUri(saved.id, receiptUri, receiptContext)
-        } else {
-          refreshWorkspaceData(silent = true)
+        refreshWorkspaceData(silent = true)
+      } catch (e: ApiException) {
+        val firstSpecific = e.fieldErrors.values.firstOrNull() ?: e.message ?: "Could not save shipment"
+        _ui.update {
+          it.copy(
+            shipmentFormFieldErrors = e.fieldErrors,
+            shipmentFormErrorText = firstSpecific,
+            toastMessage = firstSpecific,
+          )
         }
       } catch (e: Exception) {
         showToast(e.message ?: "Could not save shipment")

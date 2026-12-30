@@ -70,7 +70,7 @@ from db import (
     utc_now_iso,
 )
 from excel_import import parse_and_preview_workbook
-from receipt_parser import parse_receipt_text
+from receipt_parser import parse_address_block, parse_receipt_text
 from pdf_export import (
     generate_invoice_pdf_bytes,
     generate_invoices_zip_bytes,
@@ -1556,9 +1556,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         booking_action = clean_str(payload.get("booking_action")).lower()
         if booking_action == "save_and_book":
             payload["status"] = "Booked"
-        data, errors = validate_shipment_payload(payload, is_bulk=False)
+        data, errors = validate_shipment_payload(payload, is_bulk=False, allow_auto_awb=True)
 
         conn = get_db()
+        if not data.get("awb") and "awb" not in errors:
+            stamp = datetime.now(timezone.utc).strftime("%y%m%d")
+            while True:
+                candidate = f"FLC-{stamp}{secrets.randbelow(9000) + 1000}"
+                if not conn.execute("SELECT id FROM shipments WHERE awb = ?", (candidate,)).fetchone():
+                    data["awb"] = candidate
+                    break
+
         if data.get("awb") and conn.execute(
             "SELECT id FROM shipments WHERE awb = ?", (data["awb"],)
         ).fetchone():
@@ -2060,7 +2068,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.delete("/api/shipments/<int:shipment_id>")
     @role_required("admin", "operator")
     def delete_shipment_permanently(shipment_id: int) -> tuple[Response, int]:
-        """Permanently delete an archived shipment, its timeline events, and its receipt blob/file."""
+        """Permanently delete a shipment (active or archived), its timeline events, and its receipt blob/file."""
         conn = get_db()
         existing = conn.execute(
             "SELECT id, awb, archived_at, receipt_stored_name FROM shipments WHERE id = ?",
@@ -2068,8 +2076,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         ).fetchone()
         if existing is None:
             return jsonify({"error": "Shipment not found."}), 404
-        if not existing["archived_at"]:
-            return jsonify({"error": "Archive the shipment first before deleting it permanently."}), 400
 
         stored_receipt = existing["receipt_stored_name"]
         with transaction(conn):
@@ -2100,6 +2106,25 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             barcode_value=barcode_value[:120],
             default_branch=default_branch,
         )
+        return jsonify(parsed), 200
+
+    @app.post("/api/shipments/parse-address")
+    @role_required("admin", "operator")
+    def parse_shipment_address() -> tuple[Response, int]:
+        """Parse OCR text from a cropped address photo for either Consignor or Consignee."""
+        payload = request.get_json(silent=True) or {}
+        ocr_text = str(payload.get("ocr_text") or "")
+        target = clean_str(payload.get("target") or "consignor").lower()
+        if target not in ("consignor", "receiver"):
+            target = "consignor"
+        if not clean_str(ocr_text):
+            return jsonify({"error": "No readable address text found in the cropped area."}), 400
+
+        conn = get_db()
+        settings_row = conn.execute("SELECT default_branch FROM settings WHERE id = 1").fetchone()
+        default_branch = settings_row["default_branch"] if settings_row else "Pune"
+        parsed = parse_address_block(ocr_text[:6000], default_branch=default_branch)
+        parsed["target"] = target
         return jsonify(parsed), 200
 
     # ---------- Bulk Excel Import ----------

@@ -8,10 +8,15 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +72,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -89,10 +95,18 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import org.json.JSONObject
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -216,21 +230,16 @@ fun FalconRootApp(vm: FalconViewModel) {
 
   if (state.showCreateSheet) {
     key(state.editingShipment?.id ?: -1) {
-      val appCtx = LocalContext.current
       ShipmentFormDialog(
         existing = state.editingShipment,
         options = state.options,
         defaultBranch = state.user?.branch ?: "Pune",
         isGeneratingPdf = state.isGeneratingPdf,
+        serverFieldErrors = state.shipmentFormFieldErrors,
+        serverErrorMessage = state.shipmentFormErrorText,
+        onClearServerError = { key -> vm.clearShipmentFieldError(key) },
         onDismiss = { vm.closeCreateShipment() },
-        onSave = { draft, receiptUri ->
-          vm.saveShipment(
-            editingId = state.editingShipment?.id,
-            draft = draft,
-            receiptUri = receiptUri,
-            receiptContext = if (receiptUri != null) appCtx else null,
-          )
-        },
+        onSave = { draft -> vm.saveShipment(state.editingShipment?.id, draft) },
         onDownloadSingleInvoicePdf = { idx, inv, ctx -> vm.exportSingleInvoicePdf(idx, inv, ctx) },
         onDownloadAllInvoicesZip = { invs, ctx -> vm.exportAllInvoicesZip(invs, ctx) },
       )
@@ -1411,16 +1420,14 @@ private fun ShipmentDetailDialog(
                 onClick = onToggleArchive,
                 modifier = Modifier.weight(1f),
               ) {
-                Text(if (isArchived) "Restore Shipment" else "Archive Shipment", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (isArchived) "Restore" else "Archive", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
               }
-              if (isArchived) {
-                Button(
-                  onClick = { confirmPermanentDelete = true },
-                  colors = ButtonDefaults.buttonColors(containerColor = FalconRed, contentColor = Color.White),
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Text("Delete Permanently", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
+              Button(
+                onClick = { confirmPermanentDelete = true },
+                colors = ButtonDefaults.buttonColors(containerColor = FalconRed, contentColor = Color.White),
+                modifier = Modifier.weight(1f),
+              ) {
+                Text("Delete Shipment", fontSize = 12.sp, fontWeight = FontWeight.Bold)
               }
             }
           }
@@ -1475,21 +1482,27 @@ private fun cleanNumStr(v: Double): String {
   return if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ShipmentFormDialog(
   existing: ShipmentDetail?,
   options: AppOptions,
   defaultBranch: String,
   isGeneratingPdf: Boolean,
+  serverFieldErrors: Map<String, String> = emptyMap(),
+  serverErrorMessage: String? = null,
+  onClearServerError: (String) -> Unit = {},
   onDismiss: () -> Unit,
-  onSave: (CreateShipmentDraft, Uri?) -> Unit,
+  onSave: (CreateShipmentDraft) -> Unit,
   onDownloadSingleInvoicePdf: (Int, InvoiceEntry, JSONObject) -> Unit,
   onDownloadAllInvoicesZip: (List<InvoiceEntry>, JSONObject) -> Unit,
 ) {
   val isEditing = existing != null
   val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-  var awb by remember { mutableStateOf(existing?.awb ?: "") }
+  fun generateAutoAwb(): String =
+    "FLC-" + (System.currentTimeMillis() % 1_000_000L).toString().padStart(6, '0') + (100..999).random().toString()
+
+  var awb by remember { mutableStateOf(existing?.awb ?: generateAutoAwb()) }
   var trackingNumber by remember { mutableStateOf(existing?.trackingNumber ?: "") }
   var customerReference by remember { mutableStateOf(existing?.customerReference ?: "") }
   var bookingDate by remember { mutableStateOf(existing?.bookingDate ?: today) }
@@ -1582,112 +1595,77 @@ private fun ShipmentFormDialog(
   var riskCoverType by remember { mutableStateOf(existing?.riskCoverType ?: "Company") }
   var isFuelCharge by remember { mutableStateOf(existing?.isFuelChargeApplied ?: false) }
   var validationErr by remember { mutableStateOf<String?>(null) }
+  var localFieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var showClearConfirm by remember { mutableStateOf(false) }
-
+  var activeAddressScanTarget by remember { mutableStateOf<String?>(null) }
   val formContext = LocalContext.current
   val formScope = rememberCoroutineScope()
-  var isScanningReceipt by remember { mutableStateOf(false) }
-  var scanReceiptMessage by remember { mutableStateOf<String?>(null) }
-  var attachScannedReceipt by remember { mutableStateOf(true) }
-  var scannedReceiptUri by remember { mutableStateOf<Uri?>(null) }
-  var pendingScanCamUri by remember { mutableStateOf<Uri?>(null) }
 
-  fun applyScannedReceiptUri(uri: Uri) {
-    isScanningReceipt = true
-    scanReceiptMessage = "Reading receipt text & barcode..."
-    formScope.launch {
-      try {
-        val parsed = scanReceiptFromUri(formContext, uri, branch.ifBlank { defaultBranch })
-        if (parsed.awb.isNotBlank()) awb = parsed.awb
-        if (parsed.trackingNumber.isNotBlank()) trackingNumber = parsed.trackingNumber
-        if (parsed.bookingDate.isNotBlank()) bookingDate = parsed.bookingDate
-        if (parsed.bookingType.isNotBlank() && options.bookingTypes.any { it.equals(parsed.bookingType, ignoreCase = true) }) {
-          bookingType = options.bookingTypes.first { it.equals(parsed.bookingType, ignoreCase = true) }
-        }
-        if (parsed.courierCompany.isNotBlank()) courier = parsed.courierCompany
-        if (parsed.shipmentMode.isNotBlank() && options.shipmentModes.any { it.equals(parsed.shipmentMode, ignoreCase = true) }) {
-          mode = options.shipmentModes.first { it.equals(parsed.shipmentMode, ignoreCase = true) }
-        }
-        if (parsed.contentType.isNotBlank() && options.contentTypes.any { it.equals(parsed.contentType, ignoreCase = true) }) {
-          contentType = options.contentTypes.first { it.equals(parsed.contentType, ignoreCase = true) }
-        }
-        if (parsed.serviceType.isNotBlank() && options.serviceTypes.any { it.equals(parsed.serviceType, ignoreCase = true) }) {
-          serviceType = options.serviceTypes.first { it.equals(parsed.serviceType, ignoreCase = true) }
-        }
-        if (parsed.vehicleNumber.isNotBlank()) vehicleNumber = parsed.vehicleNumber
-        if (parsed.vehicleType.isNotBlank()) vehicleType = parsed.vehicleType
-        if (parsed.branch.isNotBlank()) branch = parsed.branch
+  val bringRequesters = remember { mutableMapOf<String, BringIntoViewRequester>() }
+  val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+  fun bringReq(key: String): BringIntoViewRequester = bringRequesters.getOrPut(key) { BringIntoViewRequester() }
+  fun focusReq(key: String): FocusRequester = focusRequesters.getOrPut(key) { FocusRequester() }
+  fun clearFieldErr(vararg keys: String) {
+    if (localFieldErrors.isNotEmpty()) {
+      localFieldErrors = localFieldErrors - keys.toSet()
+    }
+    keys.forEach { onClearServerError(it) }
+  }
 
-        if (parsed.consignorName.isNotBlank()) consignorName = parsed.consignorName
-        if (parsed.consignorPhone.isNotBlank()) consignorPhone = parsed.consignorPhone
-        if (parsed.consignorCity.isNotBlank()) consignorCity = parsed.consignorCity
-        if (parsed.consignorPincode.isNotBlank()) consignorPincode = parsed.consignorPincode
-        if (parsed.consignorAddress.isNotBlank()) consignorAddress = parsed.consignorAddress
+  val activeErrors = remember(localFieldErrors, serverFieldErrors) { localFieldErrors + serverFieldErrors }
+  val redFieldColors = OutlinedTextFieldDefaults.colors(
+    errorBorderColor = FalconRed,
+    errorLabelColor = FalconRed,
+    errorSupportingTextColor = FalconRed,
+    errorContainerColor = Color(0xFFFFF5F5),
+  )
 
-        if (parsed.receiverName.isNotBlank()) receiverName = parsed.receiverName
-        if (parsed.receiverPhone.isNotBlank()) receiverPhone = parsed.receiverPhone
-        if (parsed.receiverCity.isNotBlank()) receiverCity = parsed.receiverCity
-        if (parsed.receiverPincode.isNotBlank()) receiverPincode = parsed.receiverPincode
-        if (parsed.receiverAddress.isNotBlank()) receiverAddress = parsed.receiverAddress
-
-        if (parsed.rate != null && parsed.rate > 0) rate = cleanNumStr(parsed.rate)
-        if (parsed.productName.isNotBlank()) productName = parsed.productName
-        if (parsed.isCod != null) isCod = parsed.isCod
-        if (parsed.codAmount != null && parsed.codAmount > 0) codAmount = cleanNumStr(parsed.codAmount)
-
-        if (parsed.invoices.isNotEmpty()) {
-          invoiceRows = parsed.invoices.map { inv ->
-            UiInvoiceDraft(
-              number = inv.invoiceNumber,
-              amount = if (inv.invoiceAmount >= 0) cleanNumStr(inv.invoiceAmount) else "",
-              ewayBills = inv.ewayBills.ifEmpty { listOf("") },
-            )
-          }
-        }
-        if (parsed.parcels.isNotEmpty()) {
-          parcelRows = parsed.parcels.map { p ->
-            UiParcelDraft(
-              length = cleanNumStr(p.length),
-              width = cleanNumStr(p.width),
-              height = cleanNumStr(p.height),
-              weightPerBox = cleanNumStr(p.weightPerBox),
-              boxes = p.boxCount.toString(),
-            )
-          }
-        }
-        scannedReceiptUri = uri
-        scanReceiptMessage = if (parsed.filledCount > 0) {
-          "Auto-filled ${parsed.filledCount} fields from receipt. Verify and save."
-        } else {
-          "Could not match shipment fields from image. Try a brighter close-up photo."
-        }
-      } catch (e: Exception) {
-        scanReceiptMessage = e.message ?: "Receipt scan failed. Enter details manually."
-      } finally {
-        isScanningReceipt = false
+  suspend fun scrollToFirstError(errs: Map<String, String>) {
+    if (errs.isEmpty()) return
+    val ordered = buildList {
+      add("awb")
+      add("booking_date")
+      add("vehicle_number")
+      invoiceRows.indices.forEach { idx ->
+        add("invoice_${idx}_number")
+        add("invoice_${idx}_amount")
       }
+      add("invoices")
+      parcelRows.indices.forEach { idx ->
+        add("parcel_${idx}_length")
+        add("parcel_${idx}_width")
+        add("parcel_${idx}_height")
+        add("parcel_${idx}_weight")
+        add("parcel_${idx}_boxes")
+      }
+      add("parcels")
+      add("consignor_name")
+      add("consignor_city")
+      add("consignor_pincode")
+      add("consignor_phone")
+      add("receiver_name")
+      add("receiver_city")
+      add("receiver_pincode")
+      add("receiver_phone")
+      add("rate")
+      add("cod_amount")
     }
+    val targetKey = ordered.firstOrNull { errs.containsKey(it) } ?: errs.keys.firstOrNull() ?: return
+    val mappedKey = when {
+      targetKey == "invoices" -> "invoice_0_number"
+      targetKey == "parcels" -> "parcel_0_length"
+      else -> targetKey
+    }
+    bringRequesters[mappedKey]?.bringIntoView()
+    runCatching { focusRequesters[mappedKey]?.requestFocus() }
   }
 
-  val receiptCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-    val uri = pendingScanCamUri
-    if (saved && uri != null) {
-      applyScannedReceiptUri(uri)
-    }
-  }
-  val receiptGalleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-    if (uri != null) {
-      applyScannedReceiptUri(uri)
-    }
-  }
-  val receiptCamPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    if (granted) {
-      val f = File(formContext.cacheDir, "receipt_scan_${System.currentTimeMillis()}.jpg")
-      val uri = FileProvider.getUriForFile(formContext, "${formContext.packageName}.fileprovider", f)
-      pendingScanCamUri = uri
-      receiptCameraLauncher.launch(uri)
-    } else {
-      scanReceiptMessage = "Camera permission denied. Use Upload Photo instead."
+  LaunchedEffect(serverFieldErrors, serverErrorMessage) {
+    if (serverFieldErrors.isNotEmpty()) {
+      validationErr = serverErrorMessage ?: serverFieldErrors.values.firstOrNull()
+      scrollToFirstError(serverFieldErrors)
+    } else if (!serverErrorMessage.isNullOrBlank()) {
+      validationErr = serverErrorMessage
     }
   }
 
@@ -1732,35 +1710,43 @@ private fun ShipmentFormDialog(
     .put("total_weight", totalWeightKg)
 
   fun submitWithAction(action: String) {
-    // Validate Invoices
+    val foundErrors = linkedMapOf<String, String>()
+
+    if (isEditing && awb.isBlank()) {
+      foundErrors["awb"] = "AWB number is required when editing."
+    }
+
+    // Validate ALL Invoices so every pending invoice field highlights red
     val seenInvNos = mutableSetOf<String>()
     val parsedInvoices = mutableListOf<InvoiceEntry>()
     for ((idx, inv) in invoiceRows.withIndex()) {
       val no = inv.number.trim()
       val amt = inv.amount.trim().toDoubleOrNull()
+      var rowValid = true
       if (no.isBlank()) {
-        validationErr = "Invoice #${idx + 1} number cannot be empty."
-        return
-      }
-      if (!seenInvNos.add(no.lowercase(Locale.US))) {
-        validationErr = "Duplicate invoice number '$no'."
-        return
+        foundErrors["invoice_${idx}_number"] = "Enter Invoice #${idx + 1} number."
+        rowValid = false
+      } else if (!seenInvNos.add(no.lowercase(Locale.US))) {
+        foundErrors["invoice_${idx}_number"] = "Duplicate invoice number '$no'."
+        rowValid = false
       }
       if (amt == null || amt < 0.0) {
-        validationErr = "Invoice #${idx + 1} amount cannot be negative."
-        return
+        foundErrors["invoice_${idx}_amount"] = "Enter valid Invoice #${idx + 1} amount (>= 0)."
+        rowValid = false
       }
-      parsedInvoices.add(
-        InvoiceEntry(
-          position = idx + 1,
-          invoiceNumber = no,
-          invoiceAmount = amt,
-          ewayBills = inv.ewayBills.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() },
+      if (rowValid && amt != null) {
+        parsedInvoices.add(
+          InvoiceEntry(
+            position = idx + 1,
+            invoiceNumber = no,
+            invoiceAmount = amt,
+            ewayBills = inv.ewayBills.map { it.trim().uppercase(Locale.US) }.filter { it.isNotBlank() },
+          )
         )
-      )
+      }
     }
 
-    // Validate Parcels
+    // Validate ALL Parcels so every missing L/W/H/Weight/Boxes highlights red
     val parsedParcels = mutableListOf<ParcelEntry>()
     for ((idx, p) in parcelRows.withIndex()) {
       val l = p.length.trim().toDoubleOrNull()
@@ -1768,96 +1754,123 @@ private fun ShipmentFormDialog(
       val h = p.height.trim().toDoubleOrNull()
       val wt = p.weightPerBox.trim().toDoubleOrNull()
       val boxes = p.boxes.trim().toIntOrNull()
-      if (l == null || l <= 0 || w == null || w <= 0 || h == null || h <= 0) {
-        validationErr = "Parcel #${idx + 1} Length, Width & Height must be positive (> 0)."
-        return
+      var rowValid = true
+      if (l == null || l <= 0) {
+        foundErrors["parcel_${idx}_length"] = "Enter L > 0"
+        rowValid = false
+      }
+      if (w == null || w <= 0) {
+        foundErrors["parcel_${idx}_width"] = "Enter W > 0"
+        rowValid = false
+      }
+      if (h == null || h <= 0) {
+        foundErrors["parcel_${idx}_height"] = "Enter H > 0"
+        rowValid = false
       }
       if (wt == null || wt <= 0) {
-        validationErr = "Parcel #${idx + 1} weight per box must be greater than 0."
-        return
+        foundErrors["parcel_${idx}_weight"] = "Enter Weight > 0"
+        rowValid = false
       }
       if (boxes == null || boxes < 1) {
-        validationErr = "Parcel #${idx + 1} box count must be a positive whole number."
-        return
+        foundErrors["parcel_${idx}_boxes"] = "Enter Boxes >= 1"
+        rowValid = false
       }
-      parsedParcels.add(
-        ParcelEntry(
-          position = idx + 1,
-          length = l,
-          width = w,
-          height = h,
-          weightPerBox = wt,
-          boxCount = boxes,
-          totalWeight = wt * boxes,
+      if (rowValid && l != null && w != null && h != null && wt != null && boxes != null) {
+        parsedParcels.add(
+          ParcelEntry(
+            position = idx + 1,
+            length = l,
+            width = w,
+            height = h,
+            weightPerBox = wt,
+            boxCount = boxes,
+            totalWeight = wt * boxes,
+          )
         )
-      )
+      }
     }
 
     val rateNum = rate.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
     val otherNum = otherCharges.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 0.0
     val codNum = codAmount.toDoubleOrNull() ?: 0.0
-    when {
-      isEditing && awb.isBlank() -> validationErr = "AWB number is required when editing."
-      consignorName.isBlank() -> validationErr = "Sender name is required."
-      consignorCity.isBlank() && consignorPincode.isBlank() -> validationErr = "Sender city or pincode is required."
-      receiverName.isBlank() -> validationErr = "Recipient name is required."
-      receiverCity.isBlank() && receiverPincode.isBlank() -> validationErr = "Recipient city or pincode is required."
-      isCod && codNum <= 0 -> validationErr = "Enter valid COD amount."
-      else -> {
-        validationErr = null
-        val effectiveStatus = if (action == "save_and_book") "Booked" else status
-        val firstParcel = parsedParcels.first()
-        onSave(
-          CreateShipmentDraft(
-            awb = awb,
-            trackingNumber = trackingNumber,
-            customerReference = customerReference,
-            bookingAction = action,
-            bookingDate = bookingDate.ifBlank { today },
-            bookingType = bookingType,
-            shipmentType = shipmentType,
-            courierCompany = courier,
-            shipmentMode = mode,
-            contentType = contentType,
-            serviceType = serviceType,
-            vehicleNumber = vehicleNumber,
-            vehicleType = vehicleType,
-            status = effectiveStatus,
-            deliveryDate = existing?.deliveryDate ?: "",
-            branch = branch.ifBlank { defaultBranch },
-            consignorName = consignorName,
-            consignorPhone = consignorPhone,
-            consignorCity = consignorCity,
-            consignorState = existing?.consignorState ?: "",
-            consignorPincode = consignorPincode,
-            consignorAddress = consignorAddress,
-            receiverName = receiverName,
-            receiverPhone = receiverPhone,
-            receiverCity = receiverCity,
-            receiverState = existing?.receiverState ?: "",
-            receiverPincode = receiverPincode,
-            receiverAddress = receiverAddress,
-            productName = productName,
-            pieces = parsedParcels.sumOf { it.boxCount },
-            actualWeight = parsedParcels.sumOf { it.totalWeight },
-            boxDimensions = parsedParcels.map { BoxDimension(it.length, it.width, it.height) },
-            parcels = parsedParcels,
-            invoices = parsedInvoices,
-            riskCoverType = riskCoverType,
-            invoiceVal = parsedInvoices.sumOf { it.invoiceAmount },
-            otherCharges = otherNum,
-            isFuelChargeApplied = isFuelCharge,
-            invoiceNo = parsedInvoices.joinToString(", ") { it.invoiceNumber },
-            ewayBillNo = parsedInvoices.flatMap { it.ewayBills }.joinToString(", "),
-            rate = rateNum,
-            isCod = isCod,
-            codAmount = codNum,
-            internalNote = internalNote,
-          ),
-          if (attachScannedReceipt) scannedReceiptUri else null,
-        )
-      }
+
+    if (consignorName.isBlank()) foundErrors["consignor_name"] = "Sender name is required."
+    if (consignorCity.isBlank() && consignorPincode.isBlank()) {
+      foundErrors["consignor_city"] = "Sender city or pincode is required."
     }
+    if (consignorPincode.isNotBlank() && !Regex("""^[1-9]\d{5}$""").matches(consignorPincode.trim())) {
+      foundErrors["consignor_pincode"] = "Enter valid 6-digit Indian pincode."
+    }
+    if (receiverName.isBlank()) foundErrors["receiver_name"] = "Recipient name is required."
+    if (receiverCity.isBlank() && receiverPincode.isBlank()) {
+      foundErrors["receiver_city"] = "Recipient city or pincode is required."
+    }
+    if (receiverPincode.isNotBlank() && !Regex("""^[1-9]\d{5}$""").matches(receiverPincode.trim())) {
+      foundErrors["receiver_pincode"] = "Enter valid 6-digit Indian pincode."
+    }
+    if (isCod && codNum <= 0) foundErrors["cod_amount"] = "Enter valid COD amount (> 0)."
+
+    if (foundErrors.isNotEmpty()) {
+      localFieldErrors = foundErrors
+      val firstMsg = foundErrors.values.first()
+      validationErr = "Pending: $firstMsg"
+      Toast.makeText(formContext, firstMsg, Toast.LENGTH_SHORT).show()
+      formScope.launch { scrollToFirstError(foundErrors) }
+      return
+    }
+
+    localFieldErrors = emptyMap()
+    validationErr = null
+    val finalAwb = awb.trim().ifBlank { generateAutoAwb() }
+    val effectiveStatus = if (action == "save_and_book") "Booked" else status
+    onSave(
+      CreateShipmentDraft(
+        awb = finalAwb,
+        trackingNumber = trackingNumber,
+        customerReference = customerReference,
+        bookingAction = action,
+        bookingDate = bookingDate.ifBlank { today },
+        bookingType = bookingType,
+        shipmentType = shipmentType,
+        courierCompany = courier,
+        shipmentMode = mode,
+        contentType = contentType,
+        serviceType = serviceType,
+        vehicleNumber = vehicleNumber,
+        vehicleType = vehicleType,
+        status = effectiveStatus,
+        deliveryDate = existing?.deliveryDate ?: "",
+        branch = branch.ifBlank { defaultBranch },
+        consignorName = consignorName,
+        consignorPhone = consignorPhone,
+        consignorCity = consignorCity,
+        consignorState = existing?.consignorState ?: "",
+        consignorPincode = consignorPincode,
+        consignorAddress = consignorAddress,
+        receiverName = receiverName,
+        receiverPhone = receiverPhone,
+        receiverCity = receiverCity,
+        receiverState = existing?.receiverState ?: "",
+        receiverPincode = receiverPincode,
+        receiverAddress = receiverAddress,
+        productName = productName,
+        pieces = parsedParcels.sumOf { it.boxCount },
+        actualWeight = parsedParcels.sumOf { it.totalWeight },
+        boxDimensions = parsedParcels.map { BoxDimension(it.length, it.width, it.height) },
+        parcels = parsedParcels,
+        invoices = parsedInvoices,
+        riskCoverType = riskCoverType,
+        invoiceVal = parsedInvoices.sumOf { it.invoiceAmount },
+        otherCharges = otherNum,
+        isFuelChargeApplied = isFuelCharge,
+        invoiceNo = parsedInvoices.joinToString(", ") { it.invoiceNumber },
+        ewayBillNo = parsedInvoices.flatMap { it.ewayBills }.joinToString(", "),
+        rate = rateNum,
+        isCod = isCod,
+        codAmount = codNum,
+        internalNote = internalNote,
+      )
+    )
   }
 
   Dialog(
@@ -1916,89 +1929,26 @@ private fun ShipmentFormDialog(
           modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = Color.White,
-            border = BorderStroke(1.dp, FalconPurple.copy(alpha = 0.25f)),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-              Text(
-                "Quick Receipt Auto-Fill (Scan Entire Receipt)",
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = FalconPurple,
-              )
-              Text(
-                "Capture or upload a printed receipt / Bill-T to automatically fill AWB, parties, invoices & dimensions.",
-                fontSize = 11.sp,
-                color = FalconMuted,
-              )
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                  onClick = {
-                    val granted = ContextCompat.checkSelfPermission(formContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                      val f = File(formContext.cacheDir, "receipt_scan_${System.currentTimeMillis()}.jpg")
-                      val uri = FileProvider.getUriForFile(formContext, "${formContext.packageName}.fileprovider", f)
-                      pendingScanCamUri = uri
-                      receiptCameraLauncher.launch(uri)
-                    } else {
-                      receiptCamPermissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                  },
-                  enabled = !isScanningReceipt,
-                  colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Text(if (isScanningReceipt) "Scanning..." else "Scan Receipt", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                  onClick = { receiptGalleryLauncher.launch("image/*") },
-                  enabled = !isScanningReceipt,
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Text("Upload Photo", fontSize = 12.sp)
-                }
-              }
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text("Attach scanned photo as customer receipt", fontSize = 11.sp, color = FalconInk)
-                Switch(checked = attachScannedReceipt, onCheckedChange = { attachScannedReceipt = it })
-              }
-              if (isScanningReceipt) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                  Text("Reading text & barcode...", fontSize = 12.sp, color = FalconPurple)
-                }
-              } else if (!scanReceiptMessage.isNullOrBlank()) {
-                Text(
-                  scanReceiptMessage ?: "",
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  color = if (scanReceiptMessage?.startsWith("Auto-filled") == true) Color(0xFF15803D) else FalconPurple,
-                )
-              }
-            }
-          }
-
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
               value = awb,
-              onValueChange = { awb = it },
-              label = { Text(if (isEditing) "AWB Number *" else "AWB (blank = auto)") },
+              onValueChange = { awb = it; clearFieldErr("awb") },
+              label = { Text(if (isEditing) "AWB Number *" else "AWB Number (Auto-generated)") },
               singleLine = true,
-              modifier = Modifier.weight(1.2f),
+              isError = activeErrors["awb"] != null,
+              supportingText = activeErrors["awb"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1.2f).bringIntoViewRequester(bringReq("awb")).focusRequester(focusReq("awb")),
             )
             OutlinedTextField(
               value = bookingDate,
-              onValueChange = { bookingDate = it },
+              onValueChange = { bookingDate = it; clearFieldErr("booking_date") },
               label = { Text("Date (YYYY-MM-DD)") },
               singleLine = true,
-              modifier = Modifier.weight(1f),
+              isError = activeErrors["booking_date"] != null,
+              supportingText = activeErrors["booking_date"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("booking_date")).focusRequester(focusReq("booking_date")),
             )
           }
 
@@ -2044,11 +1994,14 @@ private fun ShipmentFormDialog(
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
               value = vehicleNumber,
-              onValueChange = { vehicleNumber = it.uppercase() },
+              onValueChange = { vehicleNumber = it.uppercase(); clearFieldErr("vehicle_number") },
               label = { Text("Truck / Vehicle No") },
               placeholder = { Text("MH12AB1234") },
               singleLine = true,
-              modifier = Modifier.weight(1f),
+              isError = activeErrors["vehicle_number"] != null,
+              supportingText = activeErrors["vehicle_number"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("vehicle_number")).focusRequester(focusReq("vehicle_number")),
             )
             Box(modifier = Modifier.weight(1f)) {
               SimpleDropdownField(
@@ -2171,20 +2124,34 @@ private fun ShipmentFormDialog(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      val invNoKey = "invoice_${idx}_number"
+                      val invAmtKey = "invoice_${idx}_amount"
                       OutlinedTextField(
                         value = inv.number,
-                        onValueChange = { v -> invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(number = v) } },
+                        onValueChange = { v ->
+                          invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(number = v) }
+                          clearFieldErr(invNoKey, "invoices")
+                        },
                         label = { Text("Invoice No *") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[invNoKey] != null || (idx == 0 && activeErrors["invoices"] != null),
+                        supportingText = activeErrors[invNoKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(invNoKey)).focusRequester(focusReq(invNoKey)),
                       )
                       OutlinedTextField(
                         value = inv.amount,
-                        onValueChange = { v -> invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(amount = v) } },
+                        onValueChange = { v ->
+                          invoiceRows = invoiceRows.toMutableList().also { it[idx] = inv.copy(amount = v) }
+                          clearFieldErr(invAmtKey, "invoices")
+                        },
                         label = { Text("Amount (₹) *") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[invAmtKey] != null,
+                        supportingText = activeErrors[invAmtKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(invAmtKey)).focusRequester(focusReq(invAmtKey)),
                       )
                     }
 
@@ -2328,48 +2295,83 @@ private fun ShipmentFormDialog(
                         }
                       }
                     }
+                    val pLKey = "parcel_${idx}_length"
+                    val pWKey = "parcel_${idx}_width"
+                    val pHKey = "parcel_${idx}_height"
+                    val pWtKey = "parcel_${idx}_weight"
+                    val pBoxKey = "parcel_${idx}_boxes"
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                       OutlinedTextField(
                         value = p.length,
-                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(length = v) } },
+                        onValueChange = { v ->
+                          parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(length = v) }
+                          clearFieldErr(pLKey, "parcels")
+                        },
                         label = { Text("L (cm)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[pLKey] != null || (idx == 0 && activeErrors["parcels"] != null),
+                        supportingText = activeErrors[pLKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 10.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(pLKey)).focusRequester(focusReq(pLKey)),
                       )
                       OutlinedTextField(
                         value = p.width,
-                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(width = v) } },
+                        onValueChange = { v ->
+                          parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(width = v) }
+                          clearFieldErr(pWKey, "parcels")
+                        },
                         label = { Text("W (cm)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[pWKey] != null,
+                        supportingText = activeErrors[pWKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 10.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(pWKey)).focusRequester(focusReq(pWKey)),
                       )
                       OutlinedTextField(
                         value = p.height,
-                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(height = v) } },
+                        onValueChange = { v ->
+                          parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(height = v) }
+                          clearFieldErr(pHKey, "parcels")
+                        },
                         label = { Text("H (cm)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[pHKey] != null,
+                        supportingText = activeErrors[pHKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 10.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(pHKey)).focusRequester(focusReq(pHKey)),
                       )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                       OutlinedTextField(
                         value = p.weightPerBox,
-                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(weightPerBox = v) } },
+                        onValueChange = { v ->
+                          parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(weightPerBox = v) }
+                          clearFieldErr(pWtKey, "parcels")
+                        },
                         label = { Text("Weight / Box (KG)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[pWtKey] != null,
+                        supportingText = activeErrors[pWtKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 10.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(pWtKey)).focusRequester(focusReq(pWtKey)),
                       )
                       OutlinedTextField(
                         value = p.boxes,
-                        onValueChange = { v -> parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(boxes = v) } },
+                        onValueChange = { v ->
+                          parcelRows = parcelRows.toMutableList().also { it[idx] = p.copy(boxes = v) }
+                          clearFieldErr(pBoxKey, "parcels")
+                        },
                         label = { Text("Boxes") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
+                        isError = activeErrors[pBoxKey] != null,
+                        supportingText = activeErrors[pBoxKey]?.let { err -> { Text(err, color = FalconRed, fontSize = 10.sp) } },
+                        colors = redFieldColors,
+                        modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq(pBoxKey)).focusRequester(focusReq(pBoxKey)),
                       )
                     }
                   }
@@ -2390,29 +2392,137 @@ private fun ShipmentFormDialog(
           }
 
           HorizontalDivider(color = FalconBorder)
-          Text("Sender (Consignor)", fontWeight = FontWeight.Bold, color = FalconPurple)
-          OutlinedTextField(value = consignorName, onValueChange = { consignorName = it }, label = { Text("Sender Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = consignorCity, onValueChange = { consignorCity = it }, label = { Text("Sender City *") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = consignorPincode, onValueChange = { consignorPincode = it }, label = { Text("Sender Pincode") }, singleLine = true, modifier = Modifier.weight(1f))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("Sender (Consignor)", fontWeight = FontWeight.Bold, color = FalconPurple)
+            OutlinedButton(
+              onClick = { activeAddressScanTarget = "consignor" },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+              Text("Scan Address", fontSize = 11.sp, color = FalconPurple)
+            }
           }
-          OutlinedTextField(value = consignorPhone, onValueChange = { consignorPhone = it }, label = { Text("Sender Phone") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(
+            value = consignorName,
+            onValueChange = { consignorName = it; clearFieldErr("consignor_name") },
+            label = { Text("Sender Name *") },
+            singleLine = true,
+            isError = activeErrors["consignor_name"] != null,
+            supportingText = activeErrors["consignor_name"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+            colors = redFieldColors,
+            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringReq("consignor_name")).focusRequester(focusReq("consignor_name")),
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = consignorCity,
+              onValueChange = { consignorCity = it; clearFieldErr("consignor_city") },
+              label = { Text("Sender City *") },
+              singleLine = true,
+              isError = activeErrors["consignor_city"] != null,
+              supportingText = activeErrors["consignor_city"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("consignor_city")).focusRequester(focusReq("consignor_city")),
+            )
+            OutlinedTextField(
+              value = consignorPincode,
+              onValueChange = { consignorPincode = it; clearFieldErr("consignor_pincode", "consignor_city") },
+              label = { Text("Sender Pincode") },
+              singleLine = true,
+              isError = activeErrors["consignor_pincode"] != null,
+              supportingText = activeErrors["consignor_pincode"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("consignor_pincode")).focusRequester(focusReq("consignor_pincode")),
+            )
+          }
+          OutlinedTextField(
+            value = consignorPhone,
+            onValueChange = { consignorPhone = it; clearFieldErr("consignor_phone") },
+            label = { Text("Sender Phone") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            isError = activeErrors["consignor_phone"] != null,
+            supportingText = activeErrors["consignor_phone"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+            colors = redFieldColors,
+            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringReq("consignor_phone")).focusRequester(focusReq("consignor_phone")),
+          )
           OutlinedTextField(value = consignorAddress, onValueChange = { consignorAddress = it }, label = { Text("Sender Address") }, modifier = Modifier.fillMaxWidth())
 
           HorizontalDivider(color = FalconBorder)
-          Text("Recipient (Consignee)", fontWeight = FontWeight.Bold, color = FalconPurple)
-          OutlinedTextField(value = receiverName, onValueChange = { receiverName = it }, label = { Text("Recipient Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = receiverCity, onValueChange = { receiverCity = it }, label = { Text("Recipient City *") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = receiverPincode, onValueChange = { receiverPincode = it }, label = { Text("Recipient Pincode") }, singleLine = true, modifier = Modifier.weight(1f))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("Recipient (Consignee)", fontWeight = FontWeight.Bold, color = FalconPurple)
+            OutlinedButton(
+              onClick = { activeAddressScanTarget = "receiver" },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+              Text("Scan Address", fontSize = 11.sp, color = FalconPurple)
+            }
           }
-          OutlinedTextField(value = receiverPhone, onValueChange = { receiverPhone = it }, label = { Text("Recipient Phone") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+          OutlinedTextField(
+            value = receiverName,
+            onValueChange = { receiverName = it; clearFieldErr("receiver_name") },
+            label = { Text("Recipient Name *") },
+            singleLine = true,
+            isError = activeErrors["receiver_name"] != null,
+            supportingText = activeErrors["receiver_name"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+            colors = redFieldColors,
+            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringReq("receiver_name")).focusRequester(focusReq("receiver_name")),
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = receiverCity,
+              onValueChange = { receiverCity = it; clearFieldErr("receiver_city") },
+              label = { Text("Recipient City *") },
+              singleLine = true,
+              isError = activeErrors["receiver_city"] != null,
+              supportingText = activeErrors["receiver_city"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("receiver_city")).focusRequester(focusReq("receiver_city")),
+            )
+            OutlinedTextField(
+              value = receiverPincode,
+              onValueChange = { receiverPincode = it; clearFieldErr("receiver_pincode", "receiver_city") },
+              label = { Text("Recipient Pincode") },
+              singleLine = true,
+              isError = activeErrors["receiver_pincode"] != null,
+              supportingText = activeErrors["receiver_pincode"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("receiver_pincode")).focusRequester(focusReq("receiver_pincode")),
+            )
+          }
+          OutlinedTextField(
+            value = receiverPhone,
+            onValueChange = { receiverPhone = it; clearFieldErr("receiver_phone") },
+            label = { Text("Recipient Phone") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            isError = activeErrors["receiver_phone"] != null,
+            supportingText = activeErrors["receiver_phone"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+            colors = redFieldColors,
+            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringReq("receiver_phone")).focusRequester(focusReq("receiver_phone")),
+          )
           OutlinedTextField(value = receiverAddress, onValueChange = { receiverAddress = it }, label = { Text("Recipient Address") }, modifier = Modifier.fillMaxWidth())
 
           HorizontalDivider(color = FalconBorder)
           Text("Charges, Product & COD", fontWeight = FontWeight.Bold, color = FalconPurple)
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Freight Charge (₹, optional)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+            OutlinedTextField(
+              value = rate,
+              onValueChange = { rate = it; clearFieldErr("rate") },
+              label = { Text("Freight Charge (₹, optional)") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              isError = activeErrors["rate"] != null,
+              supportingText = activeErrors["rate"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.weight(1f).bringIntoViewRequester(bringReq("rate")).focusRequester(focusReq("rate")),
+            )
             OutlinedTextField(value = otherCharges, onValueChange = { otherCharges = it }, label = { Text("Other / Hamali (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
           }
           OutlinedTextField(value = productName, onValueChange = { productName = it }, label = { Text("Product / Material Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -2424,16 +2534,19 @@ private fun ShipmentFormDialog(
           }
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text("Collect COD on delivery", fontWeight = FontWeight.SemiBold)
-            Switch(checked = isCod, onCheckedChange = { isCod = it })
+            Switch(checked = isCod, onCheckedChange = { isCod = it; if (!it) clearFieldErr("cod_amount") })
           }
           if (isCod) {
             OutlinedTextField(
               value = codAmount,
-              onValueChange = { codAmount = it },
+              onValueChange = { codAmount = it; clearFieldErr("cod_amount") },
               label = { Text("COD Amount (₹) *") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-              modifier = Modifier.fillMaxWidth(),
+              isError = activeErrors["cod_amount"] != null,
+              supportingText = activeErrors["cod_amount"]?.let { err -> { Text(err, color = FalconRed, fontSize = 11.sp) } },
+              colors = redFieldColors,
+              modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringReq("cod_amount")).focusRequester(focusReq("cod_amount")),
             )
           }
           OutlinedTextField(value = internalNote, onValueChange = { internalNote = it }, label = { Text("Internal Note") }, modifier = Modifier.fillMaxWidth())
@@ -2487,7 +2600,7 @@ private fun ShipmentFormDialog(
         Button(
           onClick = {
             showClearConfirm = false
-            awb = ""
+            awb = if (isEditing) existing?.awb.orEmpty() else generateAutoAwb()
             trackingNumber = ""
             customerReference = ""
             bookingDate = today
@@ -2510,6 +2623,7 @@ private fun ShipmentFormDialog(
             isFuelCharge = false
             internalNote = ""
             validationErr = null
+            localFieldErrors = emptyMap()
             invoiceRows = listOf(UiInvoiceDraft())
             parcelRows = listOf(UiParcelDraft())
           },
@@ -2522,6 +2636,305 @@ private fun ShipmentFormDialog(
         TextButton(onClick = { showClearConfirm = false }) { Text("Cancel") }
       },
     )
+  }
+
+  activeAddressScanTarget?.let { target ->
+    AddressScanCropDialog(
+      title = if (target == "receiver") "Scan & Crop Recipient Address" else "Scan & Crop Sender Address",
+      defaultBranch = branch.ifBlank { defaultBranch },
+      onDismiss = { activeAddressScanTarget = null },
+      onScanned = { res ->
+        if (target == "receiver") {
+          if (res.name.isNotBlank()) receiverName = res.name
+          if (res.city.isNotBlank()) receiverCity = res.city
+          if (res.pincode.isNotBlank()) receiverPincode = res.pincode
+          if (res.phone.isNotBlank()) receiverPhone = res.phone
+          if (res.address.isNotBlank()) receiverAddress = res.address
+        } else {
+          if (res.name.isNotBlank()) consignorName = res.name
+          if (res.city.isNotBlank()) consignorCity = res.city
+          if (res.pincode.isNotBlank()) consignorPincode = res.pincode
+          if (res.phone.isNotBlank()) consignorPhone = res.phone
+          if (res.address.isNotBlank()) consignorAddress = res.address
+        }
+        val who = if (target == "receiver") "Recipient" else "Sender"
+        Toast.makeText(formContext, "Filled $who address (${res.filledCount} fields)", Toast.LENGTH_SHORT).show()
+        activeAddressScanTarget = null
+      },
+    )
+  }
+}
+
+@Composable
+private fun AddressScanCropDialog(
+  title: String,
+  defaultBranch: String,
+  onDismiss: () -> Unit,
+  onScanned: (ParsedAddressResult) -> Unit,
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var sourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+  var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+  var isScanning by remember { mutableStateOf(false) }
+  var statusMsg by remember { mutableStateOf<String?>("Choose Camera or Upload Photo, crop the address, then tap Done.") }
+
+  // Normalized crop rectangle [0..1]
+  var cropLeft by remember { mutableStateOf(0.08f) }
+  var cropTop by remember { mutableStateOf(0.15f) }
+  var cropRight by remember { mutableStateOf(0.92f) }
+  var cropBottom by remember { mutableStateOf(0.80f) }
+  var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+  fun loadImageUri(uri: Uri) {
+    try {
+      sourceBitmap = decodeBitmapForCrop(context, uri)
+      cropLeft = 0.08f
+      cropTop = 0.15f
+      cropRight = 0.92f
+      cropBottom = 0.80f
+      statusMsg = "Drag box or corners around ONLY the address, then tap Done."
+    } catch (e: Exception) {
+      statusMsg = e.message ?: "Could not load selected image."
+    }
+  }
+
+  val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+    val uri = pendingCameraUri
+    if (saved && uri != null) loadImageUri(uri)
+  }
+  val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    if (uri != null) loadImageUri(uri)
+  }
+  val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) {
+      val f = File(context.cacheDir, "addr_scan_${System.currentTimeMillis()}.jpg")
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+      pendingCameraUri = uri
+      cameraLauncher.launch(uri)
+    } else {
+      statusMsg = "Camera permission denied. Use Upload Photo instead."
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      shape = RoundedCornerShape(18.dp),
+      color = FalconBg,
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = FalconPurple)
+          IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          Button(
+            onClick = {
+              val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+              if (granted) {
+                val f = File(context.cacheDir, "addr_scan_${System.currentTimeMillis()}.jpg")
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                pendingCameraUri = uri
+                cameraLauncher.launch(uri)
+              } else {
+                camPermLauncher.launch(Manifest.permission.CAMERA)
+              }
+            },
+            enabled = !isScanning,
+            colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+            modifier = Modifier.weight(1f),
+          ) {
+            Text("Camera", fontSize = 12.sp)
+          }
+          OutlinedButton(
+            onClick = { galleryLauncher.launch("image/*") },
+            enabled = !isScanning,
+            modifier = Modifier.weight(1f),
+          ) {
+            Text("Upload Photo", fontSize = 12.sp)
+          }
+        }
+
+        val bmp = sourceBitmap
+        if (bmp != null) {
+          val aspectRatio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.45f, 2.2f)
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(290.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(Color(0xFF0F172A))
+              .onSizeChanged { containerSize = it },
+          ) {
+            Image(
+              bitmap = bmp.asImageBitmap(),
+              contentDescription = "Captured address image",
+              contentScale = ContentScale.Fit,
+              modifier = Modifier.fillMaxSize(),
+            )
+            // Compute actual fitted image rect inside ContentScale.Fit box
+            val boxW = containerSize.width.toFloat().coerceAtLeast(1f)
+            val boxH = containerSize.height.toFloat().coerceAtLeast(1f)
+            val imgRatio = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+            val boxRatio = boxW / boxH
+            val drawW: Float
+            val drawH: Float
+            val offX: Float
+            val offY: Float
+            if (imgRatio > boxRatio) {
+              drawW = boxW
+              drawH = boxW / imgRatio
+              offX = 0f
+              offY = (boxH - drawH) / 2f
+            } else {
+              drawH = boxH
+              drawW = boxH * imgRatio
+              offY = 0f
+              offX = (boxW - drawW) / 2f
+            }
+
+            var dragMode by remember { mutableStateOf("") }
+            Canvas(
+              modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(bmp, containerSize) {
+                  detectDragGestures(
+                    onDragStart = { pos ->
+                      val lx = offX + cropLeft * drawW
+                      val ty = offY + cropTop * drawH
+                      val rx = offX + cropRight * drawW
+                      val by = offY + cropBottom * drawH
+                      val hitR = 44f
+                      dragMode = when {
+                        (pos - Offset(lx, ty)).getDistance() <= hitR -> "nw"
+                        (pos - Offset(rx, ty)).getDistance() <= hitR -> "ne"
+                        (pos - Offset(lx, by)).getDistance() <= hitR -> "sw"
+                        (pos - Offset(rx, by)).getDistance() <= hitR -> "se"
+                        pos.x in lx..rx && pos.y in ty..by -> "move"
+                        else -> ""
+                      }
+                    },
+                    onDragEnd = { dragMode = "" },
+                    onDragCancel = { dragMode = "" },
+                    onDrag = { change, drag ->
+                      change.consume()
+                      val dx = drag.x / drawW.coerceAtLeast(1f)
+                      val dy = drag.y / drawH.coerceAtLeast(1f)
+                      val minSpan = 0.08f
+                      when (dragMode) {
+                        "move" -> {
+                          val w = cropRight - cropLeft
+                          val h = cropBottom - cropTop
+                          val nl = (cropLeft + dx).coerceIn(0f, 1f - w)
+                          val nt = (cropTop + dy).coerceIn(0f, 1f - h)
+                          cropLeft = nl
+                          cropTop = nt
+                          cropRight = nl + w
+                          cropBottom = nt + h
+                        }
+                        "nw" -> {
+                          cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minSpan)
+                          cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minSpan)
+                        }
+                        "ne" -> {
+                          cropRight = (cropRight + dx).coerceIn(cropLeft + minSpan, 1f)
+                          cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minSpan)
+                        }
+                        "sw" -> {
+                          cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minSpan)
+                          cropBottom = (cropBottom + dy).coerceIn(cropTop + minSpan, 1f)
+                        }
+                        "se" -> {
+                          cropRight = (cropRight + dx).coerceIn(cropLeft + minSpan, 1f)
+                          cropBottom = (cropBottom + dy).coerceIn(cropTop + minSpan, 1f)
+                        }
+                      }
+                    },
+                  )
+                },
+            ) {
+              val lx = offX + cropLeft * drawW
+              val ty = offY + cropTop * drawH
+              val rx = offX + cropRight * drawW
+              val by = offY + cropBottom * drawH
+              val scrim = Color.Black.copy(alpha = 0.54f)
+              // 4 scrim bands outside crop box
+              drawRect(scrim, topLeft = Offset.Zero, size = Size(size.width, ty.coerceAtLeast(0f)))
+              drawRect(scrim, topLeft = Offset(0f, by), size = Size(size.width, (size.height - by).coerceAtLeast(0f)))
+              drawRect(scrim, topLeft = Offset(0f, ty), size = Size(lx.coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
+              drawRect(scrim, topLeft = Offset(rx, ty), size = Size((size.width - rx).coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
+              // Crop rectangle & corner handles
+              drawRect(Color.White, topLeft = Offset(lx, ty), size = Size(rx - lx, by - ty), style = Stroke(width = 3f))
+              listOf(Offset(lx, ty), Offset(rx, ty), Offset(lx, by), Offset(rx, by)).forEach { pt ->
+                drawCircle(FalconCoral, radius = 14f, center = pt)
+                drawCircle(Color.White, radius = 14f, center = pt, style = Stroke(width = 3f))
+              }
+            }
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = {
+                cropLeft = 0.03f
+                cropTop = 0.03f
+                cropRight = 0.97f
+                cropBottom = 0.97f
+              },
+              enabled = !isScanning,
+              modifier = Modifier.weight(0.9f),
+            ) {
+              Text("Reset Crop", fontSize = 12.sp)
+            }
+            Button(
+              onClick = {
+                isScanning = true
+                statusMsg = "Reading cropped address..."
+                scope.launch {
+                  try {
+                    val sx = (cropLeft * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+                    val sy = (cropTop * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+                    val sw = ((cropRight - cropLeft) * bmp.width).toInt().coerceIn(1, bmp.width - sx)
+                    val sh = ((cropBottom - cropTop) * bmp.height).toInt().coerceIn(1, bmp.height - sy)
+                    val cropped = Bitmap.createBitmap(bmp, sx, sy, sw, sh)
+                    val parsed = scanAddressFromBitmap(cropped, defaultBranch)
+                    if (parsed.filledCount > 0) {
+                      onScanned(parsed)
+                    } else {
+                      statusMsg = "Could not detect address fields in crop. Adjust corners and tap Done."
+                    }
+                  } catch (e: Exception) {
+                    statusMsg = e.message ?: "Scan failed. Try again."
+                  } finally {
+                    isScanning = false
+                  }
+                }
+              },
+              enabled = !isScanning,
+              colors = ButtonDefaults.buttonColors(containerColor = FalconPurple),
+              modifier = Modifier.weight(1.3f),
+            ) {
+              Text(if (isScanning) "Scanning..." else "Done — Scan Address", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+
+        if (!statusMsg.isNullOrBlank()) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isScanning) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(statusMsg ?: "", fontSize = 12.sp, color = FalconPurple, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
   }
 }
 

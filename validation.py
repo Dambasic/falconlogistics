@@ -380,6 +380,7 @@ def validate_shipment_payload(
     *,
     is_bulk: bool = False,
     require_booking_date: bool = True,
+    allow_auto_awb: bool = False,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """
     Validate and normalize a shipment booking payload.
@@ -391,7 +392,8 @@ def validate_shipment_payload(
     # AWB
     awb = clean_str(payload.get("awb")).upper()
     if not awb:
-        errors["awb"] = "AWB number is required."
+        if not allow_auto_awb:
+            errors["awb"] = "AWB number is required."
     elif not AWB_RE.match(awb):
         errors["awb"] = "AWB must be 3–40 characters (letters, numbers, -, _, /)."
     data["awb"] = awb

@@ -1,7 +1,11 @@
 package `in`.falconcouriers.ops.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -57,6 +61,16 @@ data class ParsedReceiptResult(
   val codAmount: Double? = null,
   val invoices: List<ParsedInvoiceDraft> = emptyList(),
   val parcels: List<ParsedParcelDraft> = emptyList(),
+  val filledCount: Int = 0,
+)
+
+data class ParsedAddressResult(
+  val name: String = "",
+  val phone: String = "",
+  val city: String = "",
+  val pincode: String = "",
+  val state: String = "",
+  val address: String = "",
   val filledCount: Int = 0,
 )
 
@@ -144,7 +158,8 @@ object ReceiptParser {
 
     var city = cleanStr(knownCity)
     if (city.isBlank() && state.isNotBlank()) {
-      val mCity = Regex("""([A-Za-z][A-Za-z ]{2,22})\s*,?\s*${Regex.escape(state)}""", RegexOption.IGNORE_CASE).find(joinedAll)
+      val statePat = state.replace(" ", "").map { Regex.escape(it.toString()) }.joinToString("""\s*""")
+      val mCity = Regex("""([A-Za-z][A-Za-z ]{2,22})\s*,?\s*$statePat""", RegexOption.IGNORE_CASE).find(joinedAll)
       val cand = cleanStr(mCity?.groupValues?.get(1)?.split(',')?.lastOrNull())
       if (cand.length >= 3 && !listOf("road", "cross", "street", "plot", "nagar").any { it in cand.lowercase(Locale.US) }) {
         city = cand.split(" ").joinToString(" ") { w -> w.lowercase(Locale.US).replaceFirstChar { it.uppercase() } }
@@ -452,6 +467,49 @@ object ReceiptParser {
       filledCount = count,
     )
   }
+
+  fun parseAddressBlock(rawText: String, defaultBranch: String = "Pune"): ParsedAddressResult {
+    val rawLines = rawText.lines().map { cleanStr(it).trim('|', '-', '\\', '/', ' ') }.filter { it.isNotBlank() }
+    if (rawLines.isEmpty()) return ParsedAddressResult()
+
+    var knownCity = ""
+    val cleanedLines = mutableListOf<String>()
+    rawLines.forEachIndexed { idx, ln ->
+      if (idx == 0) {
+        val stripped = ln.replace(
+          Regex("""^(?:CONSIGNOR|CONSIGNEE|SENDER|SHIPPER|RECEIVER|RECIPIENT|BILL\s*TO|SHIP\s*TO|DELIVER\s*TO|FROM|TO|ADDRESS)(?:\s+NAME)?(?:\s*(?:&|AND)\s*ADDRESS)?\s*[:-]*\s*""", RegexOption.IGNORE_CASE),
+          "",
+        ).trim()
+        if (stripped.isNotBlank()) cleanedLines.add(stripped)
+        return@forEachIndexed
+      }
+      val mDisp = Regex("""^Dispatch\s*From\s*[:-]\s*([A-Za-z][A-Za-z ]{2,24})""", RegexOption.IGNORE_CASE).find(ln)
+      if (mDisp != null) {
+        if (knownCity.isBlank()) {
+          knownCity = cleanStr(mDisp.groupValues[1]).lowercase(Locale.US).replaceFirstChar { it.uppercase() }
+        }
+        return@forEachIndexed
+      }
+      if (Regex("""^(?:GST|GSTIN)\s*[:-]?""", RegexOption.IGNORE_CASE).containsMatchIn(ln)) {
+        return@forEachIndexed
+      }
+      cleanedLines.add(ln)
+    }
+
+    if (cleanedLines.isEmpty()) return ParsedAddressResult()
+    val info = cleanPartyChunk(cleanedLines.joinToString("\n"), knownCity = knownCity)
+    val addrVal = info.address.ifBlank { if (cleanedLines.size == 1) cleanedLines[0].take(240) else "" }
+    val filled = listOf(info.name, info.phone, info.city, info.pincode, info.state, addrVal).count { it.isNotBlank() }
+    return ParsedAddressResult(
+      name = info.name,
+      phone = info.phone,
+      city = info.city,
+      pincode = info.pincode,
+      state = info.state,
+      address = addrVal,
+      filledCount = filled,
+    )
+  }
 }
 
 private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
@@ -499,4 +557,41 @@ suspend fun scanReceiptFromUri(
   }
 
   return ReceiptParser.parse(recognizedText, barcodeValue = barcodeVal, defaultBranch = defaultBranch)
+}
+
+fun decodeBitmapForCrop(context: Context, uri: Uri): Bitmap {
+  val rawBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    val src = ImageDecoder.createSource(context.contentResolver, uri)
+    ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+      val maxDim = 2000
+      val largest = maxOf(info.size.width, info.size.height, 1)
+      if (largest > maxDim) {
+        val ratio = maxDim.toFloat() / largest.toFloat()
+        decoder.setTargetSize(
+          maxOf(1, (info.size.width * ratio).toInt()),
+          maxOf(1, (info.size.height * ratio).toInt()),
+        )
+      }
+      decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
+  } else {
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+      BitmapFactory.decodeStream(stream)
+    } ?: throw IllegalStateException("Unable to read image")
+  }
+  return if (rawBmp.config == Bitmap.Config.ARGB_8888) rawBmp else rawBmp.copy(Bitmap.Config.ARGB_8888, false)
+}
+
+suspend fun scanAddressFromBitmap(
+  croppedBitmap: Bitmap,
+  defaultBranch: String,
+): ParsedAddressResult {
+  val image = InputImage.fromBitmap(croppedBitmap, 0)
+  val txtRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+  val recognizedText = try {
+    txtRecognizer.process(image).awaitResult().text
+  } finally {
+    txtRecognizer.close()
+  }
+  return ReceiptParser.parseAddressBlock(recognizedText, defaultBranch = defaultBranch)
 }

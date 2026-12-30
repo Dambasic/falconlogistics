@@ -14,7 +14,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
 
-class ApiException(message: String, val statusCode: Int = 0) : Exception(message)
+class ApiException(
+  message: String,
+  val statusCode: Int = 0,
+  val fieldErrors: Map<String, String> = emptyMap(),
+) : Exception(message)
 
 class FalconApiClient(context: Context) {
   private val prefs = context.getSharedPreferences("falcon_ops_prefs", Context.MODE_PRIVATE)
@@ -127,7 +131,16 @@ class FalconApiClient(context: Context) {
 
       if (status !in 200..299) {
         val errMsg = json.optString("error").ifBlank { "Server returned HTTP $status" }
-        throw ApiException(errMsg, status)
+        val fieldsObj = json.optJSONObject("fields")
+        val fieldMap = buildMap<String, String> {
+          if (fieldsObj != null) {
+            fieldsObj.keys().forEach { k ->
+              val v = fieldsObj.optString(k)
+              if (v.isNotBlank()) put(k, v)
+            }
+          }
+        }
+        throw ApiException(errMsg, status, fieldMap)
       }
       json
     } finally {

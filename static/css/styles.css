@@ -253,8 +253,9 @@ input:user-invalid,
 select:user-invalid,
 textarea:user-invalid,
 [aria-invalid="true"] {
-  border-color: var(--status-danger-fg) !important;
-  background: #fffafa;
+  border: 2px solid var(--status-danger-fg, #dc2626) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+  background: #fff5f5 !important;
 }
 
 .field-hint {
@@ -5494,38 +5495,30 @@ dialog#shipment-form-dialog {
   }
 }
 
-/* Quick Receipt Auto-Fill (OCR + Barcode Camera / Upload) */
-.sf-receipt-scan-card {
-  margin-bottom: 1rem;
-  padding: 0.9rem 1rem;
-  border-radius: var(--radius-md);
-  border: 1px dashed rgba(56, 48, 128, 0.35);
-  background: linear-gradient(135deg, rgba(56, 48, 128, 0.04), rgba(251, 150, 98, 0.07));
-}
-
-.sf-receipt-scan-head {
+/* Inline Address Scanner & Interactive Crop Modal */
+.sf-addr-label-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
 }
 
-.sf-receipt-scan-hint {
-  margin: 0.2rem 0 0;
-  font-size: 0.84rem;
-  color: var(--ink-secondary);
+.sf-addr-label-row label {
+  margin-bottom: 0;
 }
 
-.sf-receipt-scan-actions {
+.btn-xs {
+  padding: 0.28rem 0.65rem;
+  font-size: 0.78rem;
+  min-block-size: 28px;
+}
+
+.addr-source-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.sf-receipt-attach-check {
-  margin-top: 0.6rem;
-  font-size: 0.84rem;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
 }
 
 .sf-receipt-cam-wrap {
@@ -5551,6 +5544,89 @@ dialog#shipment-form-dialog {
   gap: 0.5rem;
   padding: 0.65rem 0.8rem;
   background: #ffffff;
+}
+
+.addr-crop-wrap {
+  margin-top: 0.75rem;
+}
+
+.addr-crop-hint {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--falcon-purple);
+  margin-bottom: 0.45rem;
+}
+
+.addr-crop-stage {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  max-height: 360px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: #0f172a;
+  touch-action: none;
+  user-select: none;
+}
+
+.addr-crop-stage canvas {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+}
+
+.addr-crop-box {
+  position: absolute;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.56);
+  cursor: move;
+  box-sizing: border-box;
+  touch-action: none;
+}
+
+.addr-crop-handle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--falcon-coral, #fb9662);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.addr-crop-handle.is-nw {
+  top: -9px;
+  left: -9px;
+  cursor: nwse-resize;
+}
+
+.addr-crop-handle.is-ne {
+  top: -9px;
+  right: -9px;
+  cursor: nesw-resize;
+}
+
+.addr-crop-handle.is-sw {
+  bottom: -9px;
+  left: -9px;
+  cursor: nesw-resize;
+}
+
+.addr-crop-handle.is-se {
+  bottom: -9px;
+  right: -9px;
+  cursor: nwse-resize;
+}
+
+.addr-crop-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
 }
 
 .sf-receipt-scan-status {

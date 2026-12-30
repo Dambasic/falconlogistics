@@ -47,6 +47,7 @@ INDIAN_STATES = (
 
 _PIN_RE = re.compile(r"\b([1-9]\d{5})\b")
 _PHONE_RE = re.compile(r"(?:\+?91[\-\s]?)?\b([6-9]\d{9})\b")
+_EMAIL_RE = re.compile(r"\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 _VEH_NO_RE = re.compile(r"\b([A-Z]{2})[\s\-]?([0-9O]{1,2})[\s\-]?([A-Z]{0,3})[\s\-]?([0-9O]{3,4})\b")
 _DIM_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*(?:cm|CM)?"
@@ -126,7 +127,8 @@ def _clean_party_chunk(chunk: str, known_city: str = "") -> dict[str, str]:
     city = clean_str(known_city)
     if not city:
         if state:
-            m_city = re.search(rf"([A-Za-z][A-Za-z ]{{2,22}})\s*,?\s*{re.escape(state)}", joined_all, re.IGNORECASE)
+            state_pat = r"\s*".join(re.escape(ch) for ch in state.replace(" ", ""))
+            m_city = re.search(rf"([A-Za-z][A-Za-z ]{{2,22}})\s*,?\s*{state_pat}", joined_all, re.IGNORECASE)
             if m_city:
                 cand = clean_str(m_city.group(1)).split(",")[-1].strip()
                 if cand and len(cand) >= 3 and not any(w in cand.lower() for w in ("road", "cross", "street", "plot", "nagar")):
@@ -529,4 +531,54 @@ def parse_receipt_text(
         "filled_fields": filled_fields,
         "filled_count": len(filled_fields),
         "raw_text": text[:6000],
+    }
+
+
+def parse_address_block(raw_text: str, *, default_branch: str = "Pune") -> dict[str, Any]:
+    """Extract structured name, phone, email, city, pincode, state, and address from a cropped address block."""
+    text = str(raw_text or "")
+    raw_lines = [clean_str(ln).strip("|-\\/ ") for ln in text.splitlines() if clean_str(ln).strip("|-\\/ ")]
+    extracted: dict[str, Any] = {}
+    if not raw_lines:
+        return {"extracted": extracted, "filled_fields": [], "filled_count": 0, "raw_text": ""}
+
+    cleaned_lines: list[str] = []
+    for idx, ln in enumerate(raw_lines):
+        if idx == 0:
+            stripped = re.sub(
+                r"^(?:CONSIGNOR|CONSIGNEE|SENDER|SHIPPER|RECEIVER|RECIPIENT|BILL\s*TO|SHIP\s*TO|DELIVER\s*TO|FROM|TO|ADDRESS)"
+                r"(?:\s+NAME)?(?:\s*(?:&|AND)\s*ADDRESS)?\s*[:\-]*\s*",
+                "",
+                ln,
+                flags=re.IGNORECASE,
+            ).strip()
+            if stripped:
+                cleaned_lines.append(stripped)
+            continue
+        m_df = re.match(r"^Dispatch\s*From\s*[:\-]\s*([A-Za-z][A-Za-z ]{2,24})", ln, re.IGNORECASE)
+        if m_df:
+            if not extracted.get("city"):
+                extracted["city"] = clean_str(m_df.group(1)).title()
+            continue
+        if re.match(r"^(?:GST|GSTIN)\s*[:\-]?", ln, re.IGNORECASE):
+            continue
+        cleaned_lines.append(ln)
+
+    if cleaned_lines:
+        chunk_info = _clean_party_chunk("\n".join(cleaned_lines), known_city=extracted.get("city", ""))
+        for k in ("name", "phone", "pincode", "state", "city", "address"):
+            if chunk_info.get(k):
+                extracted[k] = chunk_info[k]
+        m_email = _EMAIL_RE.search(" ".join(cleaned_lines))
+        if m_email:
+            extracted["email"] = m_email.group(1).lower()
+        if not extracted.get("address") and len(cleaned_lines) == 1:
+            extracted["address"] = cleaned_lines[0][:240]
+
+    filled_fields = [k for k, v in extracted.items() if v not in (None, "", [], {})]
+    return {
+        "extracted": extracted,
+        "filled_fields": filled_fields,
+        "filled_count": len(filled_fields),
+        "raw_text": text[:3000],
     }
