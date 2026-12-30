@@ -35,11 +35,13 @@ from flask import (
     Response,
     g,
     jsonify,
+    redirect,
     render_template,
     request,
     send_file,
     send_from_directory,
     session,
+    url_for,
 )
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -58,18 +60,35 @@ from db import (
     VALID_SHIPMENT_TYPES,
     VALID_STATUSES,
     VALID_VEHICLE_TYPES,
+    clear_gdrive_config,
     delete_media_blob,
     get_connection,
     init_db,
     is_serverless_env,
     load_media_blob,
+    mark_receipt_backups_shipment_deleted,
+    record_receipt_backup,
     resolve_db_path,
     resolve_postgres_dsn,
+    save_gdrive_config,
     save_media_blob,
     transaction,
     utc_now_iso,
 )
 from excel_import import parse_and_preview_workbook
+from gdrive_storage import (
+    DEFAULT_BACKUP_FOLDER_NAME,
+    build_oauth_authorize_url,
+    clear_gdrive_caches,
+    download_file_from_drive,
+    ensure_backup_folder,
+    exchange_code_for_tokens,
+    get_active_gdrive_config,
+    get_drive_about,
+    optimize_receipt_bytes,
+    refresh_access_token,
+    upload_receipt_to_drive,
+)
 from receipt_parser import parse_address_block, parse_receipt_text
 from pdf_export import (
     generate_invoice_pdf_bytes,
@@ -788,14 +807,52 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             pass
         return stored_name, original or stored_name, mime, len(data), data
 
-    def _save_receipt_file(file_storage: Any) -> tuple[str, str, str, int, bytes]:
-        """Validate and persist uploaded receipt outside static/ using a generated UUID name."""
-        return _save_uploaded_media(
-            file_storage,
-            target_dir=Path(app.config["UPLOAD_DIR"]),
-            prefix="rcpt",
-            allow_pdf=True,
-        )
+    def _save_receipt_file(
+        file_storage: Any,
+        *,
+        conn: Any = None,
+        awb: str = "",
+    ) -> tuple[str, str, str, int, bytes | None, dict[str, Any] | None]:
+        """Validate receipt upload, optimize oversized photos, and upload to Google Drive when linked."""
+        original = secure_filename(file_storage.filename or "upload")
+        ext = Path(original).suffix.lower()
+        data = file_storage.read(app.config["MAX_RECEIPT_BYTES"] + 1)
+        if not data:
+            raise ValueError("Uploaded file is empty.")
+        if len(data) > app.config["MAX_RECEIPT_BYTES"]:
+            limit_mb = int(app.config["MAX_RECEIPT_BYTES"] // (1024 * 1024))
+            raise ValueError(f"File exceeds maximum size of {limit_mb} MB.")
+
+        mime = detect_receipt_mime(ext, data[:32])
+        if not mime:
+            raise ValueError("Unsupported or invalid file. Upload a valid PNG, JPG, WEBP, or PDF.")
+
+        data, mime, opt_name = optimize_receipt_bytes(data, mime, original or f"receipt{ext}")
+        opt_ext = Path(opt_name).suffix.lower() or ext
+
+        if conn is not None:
+            gd_cfg = get_active_gdrive_config(conn)
+            if gd_cfg["connected"]:
+                try:
+                    drive_res = upload_receipt_to_drive(
+                        conn,
+                        awb=awb or "SHIPMENT",
+                        raw_bytes=data,
+                        mime_type=mime,
+                        original_name=opt_name,
+                    )
+                    return drive_res["stored_name"], opt_name, mime, len(data), None, drive_res
+                except Exception as exc:
+                    app.logger.warning("Google Drive upload failed, falling back to DB blob: %s", exc)
+
+        stored_name = f"rcpt_{uuid.uuid4().hex}{opt_ext}"
+        target_dir = Path(app.config["UPLOAD_DIR"])
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            (target_dir / stored_name).write_bytes(data)
+        except OSError:
+            pass
+        return stored_name, opt_name, mime, len(data), data, None
 
     def _serve_media_response(
         conn: sqlite3.Connection,
@@ -806,6 +863,22 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         disposition: str | None = None,
         max_age: int | None = None,
     ) -> Any:
+        if stored_name and stored_name.startswith("gdrive:"):
+            file_id = stored_name.split(":", 1)[1].strip()
+            if not file_id:
+                return None
+            try:
+                blob_bytes, blob_mime = download_file_from_drive(conn, file_id)
+            except Exception as exc:
+                app.logger.warning("Google Drive download failed for %s: %s", file_id, exc)
+                return None
+            resp = Response(blob_bytes, mimetype=mimetype or blob_mime)
+            if max_age is not None:
+                resp.headers["Cache-Control"] = f"public, max-age={max_age}"
+            if disposition:
+                resp.headers["Content-Disposition"] = disposition
+            return resp
+
         safe_stored = Path(stored_name).name
         target_dir = Path(directory)
         if (target_dir / safe_stored).is_file():
@@ -1573,22 +1646,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             errors["awb"] = f"AWB '{data['awb']}' already exists."
 
         receipt_file = request.files.get("receipt") if not request.is_json else None
-        receipt_meta: tuple[str, str, str, int, bytes] | None = None
+        receipt_meta: tuple[str, str, str, int, bytes | None, dict[str, Any] | None] | None = None
         if receipt_file and receipt_file.filename:
             if not errors:
                 try:
-                    receipt_meta = _save_receipt_file(receipt_file)
+                    receipt_meta = _save_receipt_file(receipt_file, conn=conn, awb=data["awb"])
                 except ValueError as exc:
                     errors["receipt"] = str(exc)
 
         if errors:
-            if receipt_meta:
+            if receipt_meta and not str(receipt_meta[0]).startswith("gdrive:"):
                 _delete_receipt_on_disk(receipt_meta[0])
             return jsonify({"error": "Please fix the highlighted fields.", "fields": errors}), 400
 
         user = get_current_user()
         now = utc_now_iso()
-        stored_name, orig_name, mime_type, size_bytes, raw_bytes = receipt_meta if receipt_meta else (None, None, None, None, None)
+        stored_name, orig_name, mime_type, size_bytes, raw_bytes, drive_meta = (
+            receipt_meta if receipt_meta else (None, None, None, None, None, None)
+        )
 
         try:
             with transaction(conn):
@@ -1640,6 +1715,18 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     ),
                 )
                 ship_id = cur.lastrowid
+                if drive_meta and stored_name and orig_name and mime_type and size_bytes is not None:
+                    record_receipt_backup(
+                        conn,
+                        shipment_id=int(ship_id),
+                        awb=data["awb"],
+                        original_name=orig_name,
+                        mime_type=mime_type,
+                        size_bytes=size_bytes,
+                        drive_file_id=drive_meta["file_id"],
+                        drive_web_link=drive_meta["web_view_link"],
+                        storage_provider="gdrive",
+                    )
                 _save_shipment_relations(conn, int(ship_id), data, now)
                 conn.execute(
                     """
@@ -1688,16 +1775,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         receipt_file = request.files.get("receipt") if not request.is_json else None
         remove_receipt = clean_str(payload.get("remove_receipt")) == "1"
-        new_receipt_meta: tuple[str, str, str, int, bytes] | None = None
+        new_receipt_meta: tuple[str, str, str, int, bytes | None, dict[str, Any] | None] | None = None
         if receipt_file and receipt_file.filename:
             if not errors:
                 try:
-                    new_receipt_meta = _save_receipt_file(receipt_file)
+                    new_receipt_meta = _save_receipt_file(receipt_file, conn=conn, awb=data["awb"])
                 except ValueError as exc:
                     errors["receipt"] = str(exc)
 
         if errors:
-            if new_receipt_meta:
+            if new_receipt_meta and not str(new_receipt_meta[0]).startswith("gdrive:"):
                 _delete_receipt_on_disk(new_receipt_meta[0])
             return jsonify({"error": "Please fix the highlighted fields.", "fields": errors}), 400
 
@@ -1706,8 +1793,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         old_stored = existing["receipt_stored_name"]
 
         new_raw_bytes: bytes | None = None
+        new_drive_meta: dict[str, Any] | None = None
         if new_receipt_meta:
-            stored_name, orig_name, mime_type, size_bytes, new_raw_bytes = new_receipt_meta
+            stored_name, orig_name, mime_type, size_bytes, new_raw_bytes, new_drive_meta = new_receipt_meta
             uploaded_at = now
         elif remove_receipt:
             stored_name = orig_name = mime_type = size_bytes = uploaded_at = None
@@ -1727,7 +1815,19 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             with transaction(conn):
                 if new_raw_bytes is not None and stored_name and mime_type:
                     save_media_blob(conn, stored_name, mime_type, new_raw_bytes)
-                if (new_receipt_meta or remove_receipt) and old_stored and old_stored != stored_name:
+                if new_drive_meta and orig_name and mime_type and size_bytes is not None:
+                    record_receipt_backup(
+                        conn,
+                        shipment_id=shipment_id,
+                        awb=data["awb"],
+                        original_name=orig_name,
+                        mime_type=mime_type,
+                        size_bytes=size_bytes,
+                        drive_file_id=new_drive_meta["file_id"],
+                        drive_web_link=new_drive_meta["web_view_link"],
+                        storage_provider="gdrive",
+                    )
+                if (new_receipt_meta or remove_receipt) and old_stored and old_stored != stored_name and not str(old_stored).startswith("gdrive:"):
                     delete_media_blob(conn, old_stored)
                 conn.execute(
                     """
@@ -1960,7 +2060,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return jsonify({"error": "Select a PNG, JPG, WEBP, or PDF receipt file."}), 400
 
         try:
-            stored_name, orig_name, mime_type, size_bytes, raw_bytes = _save_receipt_file(file_storage)
+            stored_name, orig_name, mime_type, size_bytes, raw_bytes, drive_meta = _save_receipt_file(
+                file_storage, conn=conn, awb=existing["awb"]
+            )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
@@ -1968,8 +2070,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         old_stored = existing["receipt_stored_name"]
         try:
             with transaction(conn):
-                save_media_blob(conn, stored_name, mime_type, raw_bytes)
-                if old_stored and old_stored != stored_name:
+                if raw_bytes is not None:
+                    save_media_blob(conn, stored_name, mime_type, raw_bytes)
+                if drive_meta:
+                    record_receipt_backup(
+                        conn,
+                        shipment_id=shipment_id,
+                        awb=existing["awb"],
+                        original_name=orig_name,
+                        mime_type=mime_type,
+                        size_bytes=size_bytes,
+                        drive_file_id=drive_meta["file_id"],
+                        drive_web_link=drive_meta["web_view_link"],
+                        storage_provider="gdrive",
+                    )
+                if old_stored and old_stored != stored_name and not str(old_stored).startswith("gdrive:"):
                     delete_media_blob(conn, old_stored)
                 conn.execute(
                     """
@@ -2002,7 +2117,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         old_stored = existing["receipt_stored_name"]
         now = utc_now_iso()
         with transaction(conn):
-            delete_media_blob(conn, old_stored)
+            if old_stored and not str(old_stored).startswith("gdrive:"):
+                delete_media_blob(conn, old_stored)
             conn.execute(
                 """
                 UPDATE shipments
@@ -2012,7 +2128,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 """,
                 (now, shipment_id),
             )
-        _delete_receipt_on_disk(old_stored)
+        if old_stored and not str(old_stored).startswith("gdrive:"):
+            _delete_receipt_on_disk(old_stored)
         updated = conn.execute("SELECT * FROM shipments WHERE id = ?", (shipment_id,)).fetchone()
         _invalidate_shipment_caches(updated["awb"])
         return jsonify(_serialize_shipment(updated)), 200
@@ -2079,12 +2196,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         stored_receipt = existing["receipt_stored_name"]
         with transaction(conn):
-            delete_media_blob(conn, stored_receipt)
+            if stored_receipt and not str(stored_receipt).startswith("gdrive:"):
+                delete_media_blob(conn, stored_receipt)
+            mark_receipt_backups_shipment_deleted(conn, shipment_id)
             conn.execute("DELETE FROM shipment_invoices WHERE shipment_id = ?", (shipment_id,))
             conn.execute("DELETE FROM shipment_parcels WHERE shipment_id = ?", (shipment_id,))
             conn.execute("DELETE FROM shipment_status_events WHERE shipment_id = ?", (shipment_id,))
             conn.execute("DELETE FROM shipments WHERE id = ?", (shipment_id,))
-        _delete_receipt_on_disk(stored_receipt)
+        if stored_receipt and not str(stored_receipt).startswith("gdrive:"):
+            _delete_receipt_on_disk(stored_receipt)
         _invalidate_shipment_caches(existing["awb"])
         return jsonify({"ok": True, "deleted_id": shipment_id, "awb": existing["awb"]}), 200
 
@@ -2415,6 +2535,40 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     # ---------- Settings & Pickup Addresses ----------
 
+    def _gdrive_status_summary(conn: Any) -> dict[str, Any]:
+        gd = get_active_gdrive_config(conn)
+        pending_count_row = conn.execute(
+            "SELECT COUNT(*) AS c FROM shipments WHERE receipt_stored_name IS NOT NULL AND receipt_stored_name != '' AND receipt_stored_name NOT LIKE 'gdrive:%'"
+        ).fetchone()
+        backup_count_row = conn.execute("SELECT COUNT(*) AS c FROM receipt_backups").fetchone()
+        quota_limit = None
+        quota_usage = None
+        email = gd["account_email"]
+        if gd["connected"]:
+            try:
+                tok = refresh_access_token(gd["client_id"], gd["client_secret"], gd["refresh_token"])
+                about = get_drive_about(tok)
+                email = about["email"] or email
+                quota_limit = about["limit_bytes"]
+                quota_usage = about["usage_bytes"]
+            except Exception:
+                pass
+        folder_id = gd["folder_id"]
+        return {
+            "oauth_ready": gd["oauth_ready"],
+            "connected": gd["connected"],
+            "source": gd["source"],
+            "account_email": email,
+            "folder_id": folder_id,
+            "folder_name": gd["folder_name"],
+            "folder_url": f"https://drive.google.com/drive/folders/{folder_id}" if folder_id else "https://drive.google.com",
+            "quota_limit_bytes": quota_limit,
+            "quota_usage_bytes": quota_usage,
+            "pending_sync_count": int(pending_count_row["c"]) if pending_count_row else 0,
+            "backed_up_count": int(backup_count_row["c"]) if backup_count_row else 0,
+            "callback_url": url_for("gdrive_oauth_callback", _external=True),
+        }
+
     @app.get("/api/settings")
     @login_required
     def get_settings() -> Response:
@@ -2437,6 +2591,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "hero_bg_opacity": int(s["hero_bg_opacity"]) if "hero_bg_opacity" in s.keys() and s["hero_bg_opacity"] is not None else 24,
                     "updated_at": s["updated_at"],
                 },
+                "gdrive": _gdrive_status_summary(conn),
                 "pickup_addresses": [
                     {
                         "id": a["id"],
@@ -2486,6 +2641,228 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             )
         _invalidate_settings_caches()
         return get_settings(), 200
+
+    # ---------- Google Drive Storage & Permanent Backup Routes ----------
+
+    @app.get("/api/settings/gdrive/connect")
+    @role_required("admin")
+    def gdrive_oauth_connect() -> Any:
+        try:
+            state = secrets.token_urlsafe(24)
+            session["gdrive_oauth_state"] = state
+            redirect_uri = url_for("gdrive_oauth_callback", _external=True)
+            auth_url = build_oauth_authorize_url(redirect_uri=redirect_uri, state=state)
+            return redirect(auth_url)
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.get("/api/settings/gdrive/callback")
+    @role_required("admin")
+    def gdrive_oauth_callback() -> Any:
+        err = clean_str(request.args.get("error"))
+        if err:
+            return redirect("/app/settings?gdrive_error=" + err[:80])
+        code = clean_str(request.args.get("code"))
+        state = clean_str(request.args.get("state"))
+        expected_state = session.pop("gdrive_oauth_state", None)
+        if not code or not state or not expected_state or not hmac.compare_digest(state, expected_state):
+            return redirect("/app/settings?gdrive_error=invalid_state")
+
+        redirect_uri = url_for("gdrive_oauth_callback", _external=True)
+        try:
+            tokens = exchange_code_for_tokens(code=code, redirect_uri=redirect_uri)
+            refresh_tok = clean_str(tokens.get("refresh_token"))
+            access_tok = clean_str(tokens.get("access_token"))
+            if not refresh_tok:
+                # Re-use existing stored refresh token if user re-consented without revoking
+                existing_cfg = get_active_gdrive_config(get_db())
+                refresh_tok = existing_cfg.get("refresh_token") or ""
+            if not refresh_tok:
+                return redirect("/app/settings?gdrive_error=no_refresh_token")
+
+            if not access_tok:
+                gd_id, gd_sec = get_active_gdrive_config()["client_id"], get_active_gdrive_config()["client_secret"]
+                access_tok = refresh_access_token(gd_id, gd_sec, refresh_tok)
+
+            about = get_drive_about(access_tok)
+            folder_id, folder_name = ensure_backup_folder(
+                access_tok,
+                folder_name=DEFAULT_BACKUP_FOLDER_NAME,
+            )
+            conn = get_db()
+            with transaction(conn):
+                save_gdrive_config(
+                    conn,
+                    refresh_token=refresh_tok,
+                    folder_id=folder_id,
+                    folder_name=folder_name,
+                    account_email=about.get("email") or "",
+                )
+            clear_gdrive_caches()
+            _invalidate_settings_caches()
+            return redirect("/app/settings?gdrive=connected")
+        except Exception as exc:
+            app.logger.warning("Google Drive OAuth callback failed: %s", exc)
+            return redirect("/app/settings?gdrive_error=oauth_failed")
+
+    @app.post("/api/settings/gdrive/manual-token")
+    @role_required("admin")
+    def gdrive_save_manual_token() -> tuple[Response, int]:
+        payload = _extract_payload()
+        refresh_tok = clean_str(payload.get("refresh_token"))
+        folder_id_in = clean_str(payload.get("folder_id"))
+        if not refresh_tok:
+            return jsonify({"error": "Paste a valid Google OAuth refresh token."}), 400
+        cfg = get_active_gdrive_config()
+        if not cfg["oauth_ready"]:
+            return jsonify({"error": "Set GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET first."}), 400
+        try:
+            access_tok = refresh_access_token(cfg["client_id"], cfg["client_secret"], refresh_tok)
+            about = get_drive_about(access_tok)
+            folder_id, folder_name = ensure_backup_folder(
+                access_tok,
+                folder_id=folder_id_in,
+                folder_name=DEFAULT_BACKUP_FOLDER_NAME,
+            )
+            conn = get_db()
+            with transaction(conn):
+                save_gdrive_config(
+                    conn,
+                    refresh_token=refresh_tok,
+                    folder_id=folder_id,
+                    folder_name=folder_name,
+                    account_email=about.get("email") or "",
+                )
+            clear_gdrive_caches()
+            _invalidate_settings_caches()
+            return jsonify({"ok": True, "gdrive": _gdrive_status_summary(conn)}), 200
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @app.post("/api/settings/gdrive/disconnect")
+    @role_required("admin")
+    def gdrive_disconnect() -> tuple[Response, int]:
+        conn = get_db()
+        with transaction(conn):
+            clear_gdrive_config(conn)
+        clear_gdrive_caches()
+        _invalidate_settings_caches()
+        return jsonify({"ok": True, "gdrive": _gdrive_status_summary(conn)}), 200
+
+    @app.post("/api/settings/gdrive/sync")
+    @role_required("admin")
+    def gdrive_sync_existing_receipts() -> tuple[Response, int]:
+        """Migrate locally stored DB receipts into Google Drive and free Postgres media_blobs space."""
+        conn = get_db()
+        cfg = get_active_gdrive_config(conn)
+        if not cfg["connected"]:
+            return jsonify({"error": "Link your Google Drive account first before syncing."}), 400
+
+        rows = conn.execute(
+            """
+            SELECT id, awb, receipt_stored_name, receipt_original_name, receipt_mime_type
+            FROM shipments
+            WHERE receipt_stored_name IS NOT NULL AND receipt_stored_name != ''
+              AND receipt_stored_name NOT LIKE 'gdrive:%'
+            ORDER BY id ASC
+            LIMIT 25
+            """
+        ).fetchall()
+
+        synced = 0
+        failed = 0
+        upload_dir = Path(app.config["UPLOAD_DIR"])
+        for row in rows:
+            old_name = row["receipt_stored_name"]
+            raw_bytes: bytes | None = None
+            mime = row["receipt_mime_type"] or "application/octet-stream"
+            disk_file = upload_dir / Path(old_name).name
+            if disk_file.is_file():
+                raw_bytes = disk_file.read_bytes()
+            else:
+                blob = load_media_blob(conn, old_name)
+                if blob:
+                    raw_bytes, blob_mime = blob
+                    mime = mime or blob_mime
+            if not raw_bytes:
+                failed += 1
+                continue
+
+            try:
+                orig = row["receipt_original_name"] or Path(old_name).name
+                raw_opt, mime_opt, name_opt = optimize_receipt_bytes(raw_bytes, mime, orig)
+                drive_res = upload_receipt_to_drive(
+                    conn,
+                    awb=row["awb"],
+                    raw_bytes=raw_opt,
+                    mime_type=mime_opt,
+                    original_name=name_opt,
+                )
+                with transaction(conn):
+                    conn.execute(
+                        """
+                        UPDATE shipments
+                        SET receipt_stored_name = ?, receipt_original_name = ?, receipt_mime_type = ?, receipt_size = ?
+                        WHERE id = ?
+                        """,
+                        (drive_res["stored_name"], name_opt, mime_opt, len(raw_opt), row["id"]),
+                    )
+                    delete_media_blob(conn, old_name)
+                    record_receipt_backup(
+                        conn,
+                        shipment_id=int(row["id"]),
+                        awb=row["awb"],
+                        original_name=name_opt,
+                        mime_type=mime_opt,
+                        size_bytes=len(raw_opt),
+                        drive_file_id=drive_res["file_id"],
+                        drive_web_link=drive_res["web_view_link"],
+                        storage_provider="gdrive",
+                    )
+                _delete_receipt_on_disk(old_name)
+                _invalidate_shipment_caches(row["awb"])
+                synced += 1
+            except Exception as exc:
+                app.logger.warning("Drive sync failed for AWB %s: %s", row["awb"], exc)
+                failed += 1
+
+        return jsonify({"ok": True, "synced_count": synced, "failed_count": failed, "gdrive": _gdrive_status_summary(conn)}), 200
+
+    @app.get("/api/settings/gdrive/backups")
+    @role_required("admin")
+    def gdrive_list_backups() -> tuple[Response, int]:
+        conn = get_db()
+        rows = conn.execute(
+            """
+            SELECT id, shipment_id, awb, original_name, mime_type, size_bytes,
+                   drive_file_id, drive_web_link, storage_provider, status, created_at
+            FROM receipt_backups
+            ORDER BY id DESC
+            LIMIT 50
+            """
+        ).fetchall()
+        return (
+            jsonify(
+                {
+                    "backups": [
+                        {
+                            "id": r["id"],
+                            "shipment_id": r["shipment_id"],
+                            "awb": r["awb"],
+                            "original_name": r["original_name"],
+                            "mime_type": r["mime_type"],
+                            "size_bytes": r["size_bytes"],
+                            "drive_file_id": r["drive_file_id"],
+                            "drive_web_link": r["drive_web_link"],
+                            "status": r["status"],
+                            "created_at": r["created_at"],
+                        }
+                        for r in rows
+                    ]
+                }
+            ),
+            200,
+        )
 
     # ---------- Admin Home Page Media & Opacity Endpoints ----------
 

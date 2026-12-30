@@ -3969,10 +3969,176 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("add-pickup-btn").hidden = !isOperatorOrAdmin();
 
       renderPickupAddresses();
+      renderGdriveSettings(data.gdrive || null);
     } catch (err) {
       showToast(err.message, "error");
     }
   }
+
+  function formatStorageSize(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    const tb = 1024 ** 4;
+    const gb = 1024 ** 3;
+    const mb = 1024 ** 2;
+    if (n >= tb) return `${(n / tb).toFixed(2)} TB`;
+    if (n >= gb) return `${(n / gb).toFixed(1)} GB`;
+    return `${(n / mb).toFixed(1)} MB`;
+  }
+
+  async function loadGdriveBackupsList() {
+    const wrap = document.getElementById("gd-backups-wrap");
+    const list = document.getElementById("gd-backups-list");
+    if (!wrap || !list || !isAdmin()) return;
+    try {
+      const data = await apiFetch("/api/settings/gdrive/backups");
+      const rows = data.backups || [];
+      wrap.hidden = false;
+      list.innerHTML = "";
+      if (!rows.length) {
+        list.appendChild(
+          el("div", {
+            className: "field-hint",
+            textContent: "No receipts backed up to Google Drive yet. Upload or sync existing receipts above.",
+          })
+        );
+        return;
+      }
+      rows.forEach((b) => {
+        const sizeTxt = b.size_bytes ? `${Math.max(1, Math.round(b.size_bytes / 1024))} KB` : "";
+        const statusTxt = b.status === "shipment_deleted" ? "Kept (shipment deleted)" : "Active";
+        const rowEl = el("div", { className: "detail-inv-row" }, [
+          el("div", {}, [
+            el("strong", { className: "awb-mono", textContent: b.awb }),
+            document.createTextNode(` · ${b.original_name}`),
+            el("div", {
+              className: "field-hint",
+              textContent: [sizeTxt, statusTxt, formatDateTime(b.created_at)].filter(Boolean).join(" · "),
+            }),
+          ]),
+          el("a", {
+            href: b.drive_web_link || "https://drive.google.com",
+            target: "_blank",
+            rel: "noopener noreferrer",
+            className: "btn btn-secondary btn-sm",
+            textContent: "Open in Drive ↗",
+          }),
+        ]);
+        list.appendChild(rowEl);
+      });
+    } catch (_err) {
+      wrap.hidden = true;
+    }
+  }
+
+  function renderGdriveSettings(gd) {
+    const panel = document.getElementById("gdrive-settings-panel");
+    if (!panel) return;
+    const canAdmin = isAdmin();
+    panel.hidden = !canAdmin;
+    if (!canAdmin || !gd) return;
+
+    const badge = document.getElementById("gd-status-badge");
+    const summaryBox = document.getElementById("gd-summary-box");
+    const setupNote = document.getElementById("gd-setup-note");
+    const connectBtn = document.getElementById("gd-connect-btn");
+    const openFolderBtn = document.getElementById("gd-open-folder-btn");
+    const syncBtn = document.getElementById("gd-sync-btn");
+    const disconnectBtn = document.getElementById("gd-disconnect-btn");
+    const fb = document.getElementById("gd-feedback");
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("gdrive") === "connected") {
+      fb.className = "alert alert-success";
+      fb.textContent = "Google Drive linked! New receipts now save straight to your Google Drive backup folder.";
+      fb.hidden = false;
+      history.replaceState(null, "", "/app/settings");
+    } else if (params.get("gdrive_error")) {
+      fb.className = "alert alert-error";
+      fb.textContent = `Google Drive link error: ${params.get("gdrive_error")}`;
+      fb.hidden = false;
+      history.replaceState(null, "", "/app/settings");
+    }
+
+    if (gd.connected) {
+      badge.className = "status-chip status-Delivered";
+      badge.textContent = "Connected";
+      const quotaTxt =
+        gd.quota_limit_bytes
+          ? ` (${formatStorageSize(gd.quota_usage_bytes)} used of ${formatStorageSize(gd.quota_limit_bytes)})`
+          : "";
+      summaryBox.textContent =
+        `Linked account: ${gd.account_email || "Google Account"}${quotaTxt} · Folder: ${gd.folder_name || "Falcon Logistics Receipts Backup"} · ` +
+        `${gd.backed_up_count || 0} receipt(s) backed up, ${gd.pending_sync_count || 0} waiting in local DB.`;
+      setupNote.hidden = true;
+      connectBtn.hidden = true;
+      openFolderBtn.hidden = false;
+      openFolderBtn.href = gd.folder_url || "https://drive.google.com";
+      syncBtn.hidden = false;
+      syncBtn.textContent =
+        gd.pending_sync_count > 0
+          ? `Sync ${gd.pending_sync_count} DB Receipt${gd.pending_sync_count === 1 ? "" : "s"} to Drive`
+          : "Sync Existing DB Receipts to Drive";
+      disconnectBtn.hidden = gd.source !== "settings";
+      loadGdriveBackupsList();
+    } else if (gd.oauth_ready) {
+      badge.className = "status-chip status-Booked";
+      badge.textContent = "Ready to link";
+      summaryBox.textContent = `Google OAuth client is configured. Click Link Google Account below to store receipts on your 5 TB Drive (${gd.pending_sync_count || 0} existing receipt(s) ready to sync after linking).`;
+      setupNote.hidden = true;
+      connectBtn.hidden = false;
+      openFolderBtn.hidden = true;
+      syncBtn.hidden = true;
+      disconnectBtn.hidden = true;
+      document.getElementById("gd-backups-wrap").hidden = true;
+    } else {
+      badge.className = "status-chip status-In-Transit";
+      badge.textContent = "Setup needed";
+      summaryBox.textContent = "Receipts are currently stored inside Neon Postgres until Google Drive OAuth credentials are configured.";
+      setupNote.hidden = false;
+      setupNote.textContent =
+        `Add GOOGLE_DRIVE_CLIENT_ID and GOOGLE_DRIVE_CLIENT_SECRET to Vercel / .env, add redirect URI "${gd.callback_url || "/api/settings/gdrive/callback"}" in Google Cloud Console, then click Link Google Account.`;
+      connectBtn.hidden = true;
+      openFolderBtn.hidden = true;
+      syncBtn.hidden = true;
+      disconnectBtn.hidden = true;
+      document.getElementById("gd-backups-wrap").hidden = true;
+    }
+  }
+
+  document.getElementById("gd-sync-btn")?.addEventListener("click", async () => {
+    const btn = document.getElementById("gd-sync-btn");
+    const fb = document.getElementById("gd-feedback");
+    btn.disabled = true;
+    fb.hidden = true;
+    try {
+      const res = await apiFetch("/api/settings/gdrive/sync", { method: "POST", json: {} });
+      fb.className = "alert alert-success";
+      fb.textContent = `Synced ${res.synced_count} receipt(s) to Google Drive${res.failed_count ? ` (${res.failed_count} failed)` : ""}.`;
+      fb.hidden = false;
+      renderGdriveSettings(res.gdrive);
+    } catch (err) {
+      fb.className = "alert alert-error";
+      fb.textContent = err.message;
+      fb.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("gd-disconnect-btn")?.addEventListener("click", () => {
+    confirmAction(
+      "Unlink Google Drive?",
+      "Unlink your Google account from uploading new receipts? Already backed-up files remain safely on Google Drive.",
+      async () => {
+        const res = await apiFetch("/api/settings/gdrive/disconnect", { method: "POST", json: {} });
+        showToast("Google Drive account unlinked.", "info");
+        renderGdriveSettings(res.gdrive);
+      }
+    );
+  });
+
+  document.getElementById("gd-refresh-backups-btn")?.addEventListener("click", loadGdriveBackupsList);
 
   function renderPickupAddresses() {
     const list = document.getElementById("pickup-list");

@@ -335,6 +335,79 @@ def delete_media_blob(conn: Any, stored_name: str | None) -> None:
     conn.execute("DELETE FROM media_blobs WHERE stored_name = ?", (stored_name,))
 
 
+def save_gdrive_config(
+    conn: Any,
+    *,
+    refresh_token: str,
+    folder_id: str,
+    folder_name: str,
+    account_email: str,
+) -> None:
+    now = utc_now_iso()
+    conn.execute(
+        """
+        UPDATE settings
+        SET gdrive_refresh_token = ?, gdrive_folder_id = ?, gdrive_folder_name = ?,
+            gdrive_account_email = ?, updated_at = ?
+        WHERE id = 1
+        """,
+        (refresh_token, folder_id, folder_name, account_email, now),
+    )
+
+
+def clear_gdrive_config(conn: Any) -> None:
+    now = utc_now_iso()
+    conn.execute(
+        """
+        UPDATE settings
+        SET gdrive_refresh_token = '', gdrive_account_email = '', updated_at = ?
+        WHERE id = 1
+        """,
+        (now,),
+    )
+
+
+def record_receipt_backup(
+    conn: Any,
+    *,
+    shipment_id: int | None,
+    awb: str,
+    original_name: str,
+    mime_type: str,
+    size_bytes: int,
+    drive_file_id: str,
+    drive_web_link: str,
+    storage_provider: str = "gdrive",
+) -> None:
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO receipt_backups (
+            shipment_id, awb, original_name, mime_type, size_bytes,
+            drive_file_id, drive_web_link, storage_provider, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+        """,
+        (
+            shipment_id,
+            awb,
+            original_name,
+            mime_type,
+            int(size_bytes),
+            drive_file_id,
+            drive_web_link,
+            storage_provider,
+            now,
+        ),
+    )
+
+
+def mark_receipt_backups_shipment_deleted(conn: Any, shipment_id: int) -> None:
+    conn.execute(
+        "UPDATE receipt_backups SET shipment_id = NULL, status = 'shipment_deleted' WHERE shipment_id = ?",
+        (shipment_id,),
+    )
+
+
 SQLITE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
@@ -527,6 +600,22 @@ CREATE TABLE IF NOT EXISTS media_blobs (
     data BLOB NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS receipt_backups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shipment_id INTEGER NULL,
+    awb TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    drive_file_id TEXT NOT NULL DEFAULT '',
+    drive_web_link TEXT NOT NULL DEFAULT '',
+    storage_provider TEXT NOT NULL DEFAULT 'gdrive',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipt_backups_awb ON receipt_backups(awb, id DESC);
 """
 
 POSTGRES_SCHEMA_STATEMENTS = (
@@ -728,6 +817,22 @@ POSTGRES_SCHEMA_STATEMENTS = (
         created_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS receipt_backups (
+        id SERIAL PRIMARY KEY,
+        shipment_id INTEGER NULL,
+        awb TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        drive_file_id TEXT NOT NULL DEFAULT '',
+        drive_web_link TEXT NOT NULL DEFAULT '',
+        storage_provider TEXT NOT NULL DEFAULT 'gdrive',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_receipt_backups_awb ON receipt_backups(awb, id DESC)",
 )
 
 
@@ -768,6 +873,10 @@ def init_db(db_path: str | Path | None = None) -> None:
                 conn.execute(stmt)
             conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS hero_bg_opacity INTEGER NOT NULL DEFAULT 24")
             conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS hero_bg_stored_name TEXT NULL")
+            conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS gdrive_refresh_token TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS gdrive_folder_id TEXT NOT NULL DEFAULT ''")
+            conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS gdrive_folder_name TEXT NOT NULL DEFAULT 'Falcon Logistics Receipts Backup'")
+            conn.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS gdrive_account_email TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_number TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS vehicle_type TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE shipments ADD COLUMN IF NOT EXISTS box_dimensions TEXT NOT NULL DEFAULT '[]'")
@@ -820,6 +929,14 @@ def init_db(db_path: str | Path | None = None) -> None:
             )
         if "hero_bg_stored_name" not in cols:
             conn.execute("ALTER TABLE settings ADD COLUMN hero_bg_stored_name TEXT NULL")
+        if "gdrive_refresh_token" not in cols:
+            conn.execute("ALTER TABLE settings ADD COLUMN gdrive_refresh_token TEXT NOT NULL DEFAULT ''")
+        if "gdrive_folder_id" not in cols:
+            conn.execute("ALTER TABLE settings ADD COLUMN gdrive_folder_id TEXT NOT NULL DEFAULT ''")
+        if "gdrive_folder_name" not in cols:
+            conn.execute("ALTER TABLE settings ADD COLUMN gdrive_folder_name TEXT NOT NULL DEFAULT 'Falcon Logistics Receipts Backup'")
+        if "gdrive_account_email" not in cols:
+            conn.execute("ALTER TABLE settings ADD COLUMN gdrive_account_email TEXT NOT NULL DEFAULT ''")
         shipment_cols = {row["name"] for row in conn.execute("PRAGMA table_info(shipments)").fetchall()}
         if "vehicle_number" not in shipment_cols:
             conn.execute("ALTER TABLE shipments ADD COLUMN vehicle_number TEXT NOT NULL DEFAULT ''")

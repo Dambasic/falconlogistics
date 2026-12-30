@@ -1043,4 +1043,151 @@ dispatch@trident.example.com"""
     assert ext2["email"] == "dispatch@trident.example.com"
 
 
+def test_google_drive_receipt_backup_and_sync(client, monkeypatch) -> None:
+    import gdrive_storage
+
+    monkeypatch.setenv("GOOGLE_DRIVE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_DRIVE_CLIENT_SECRET", "test-client-secret")
+    gdrive_storage.clear_gdrive_caches()
+
+    drive_files: dict[str, bytes] = {}
+    counter = {"n": 0}
+
+    monkeypatch.setattr(gdrive_storage, "refresh_access_token", lambda cid, csec, rtok: "mock-access-token")
+    monkeypatch.setattr("app.refresh_access_token", lambda cid, csec, rtok: "mock-access-token")
+    monkeypatch.setattr(
+        gdrive_storage,
+        "get_drive_about",
+        lambda tok: {
+            "email": "owner5tb@example.com",
+            "display_name": "Falcon Owner",
+            "limit_bytes": 5 * (1024**4),
+            "usage_bytes": 2 * (1024**3),
+        },
+    )
+    monkeypatch.setattr(
+        "app.get_drive_about",
+        lambda tok: {
+            "email": "owner5tb@example.com",
+            "display_name": "Falcon Owner",
+            "limit_bytes": 5 * (1024**4),
+            "usage_bytes": 2 * (1024**3),
+        },
+    )
+    monkeypatch.setattr(
+        gdrive_storage,
+        "ensure_backup_folder",
+        lambda tok, folder_id="", folder_name="Falcon Logistics Receipts Backup": ("folder-root-1", folder_name),
+    )
+    monkeypatch.setattr(
+        "app.ensure_backup_folder",
+        lambda tok, folder_id="", folder_name="Falcon Logistics Receipts Backup": ("folder-root-1", folder_name),
+    )
+
+    def fake_upload(conn, *, awb, raw_bytes, mime_type, original_name):
+        counter["n"] += 1
+        fid = f"drv-file-{counter['n']}"
+        drive_files[fid] = raw_bytes
+        return {
+            "file_id": fid,
+            "stored_name": f"gdrive:{fid}",
+            "file_name": f"{awb}_{original_name}",
+            "web_view_link": f"https://drive.google.com/file/d/{fid}/view",
+            "mime_type": mime_type,
+            "size_bytes": len(raw_bytes),
+            "folder_id": "folder-root-1",
+        }
+
+    def fake_download(conn, file_id):
+        if file_id not in drive_files:
+            raise RuntimeError("not found")
+        return drive_files[file_id], "image/png"
+
+    monkeypatch.setattr("app.upload_receipt_to_drive", fake_upload)
+    monkeypatch.setattr("app.download_file_from_drive", fake_download)
+
+    csrf = _login_admin(client)
+
+    # Connect Drive account via token verification endpoint
+    conn_res = client.post(
+        "/api/settings/gdrive/manual-token",
+        json={"refresh_token": "mock-refresh-tok"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert conn_res.status_code == 200
+    gd = conn_res.get_json()["gdrive"]
+    assert gd["connected"] is True
+    assert gd["account_email"] == "owner5tb@example.com"
+    assert gd["quota_limit_bytes"] == 5 * (1024**4)
+
+    # Upload a new shipment with a PNG receipt -> stored in Google Drive, NOT media_blobs
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01"
+        b"\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    created_res = client.post(
+        "/api/shipments",
+        data={
+            "awb": "FLC-GDRIVE-01",
+            "booking_date": "2026-12-30",
+            "booking_type": "Cash",
+            "shipment_type": "Domestic",
+            "courier_company": "Falcon",
+            "shipment_mode": "Air",
+            "content_type": "NDOX",
+            "service_type": "Fasttrack",
+            "status": "Booked",
+            "consignor_name": "Drive Sender",
+            "consignor_city": "Pune",
+            "receiver_name": "Drive Receiver",
+            "receiver_city": "Mumbai",
+            "pieces": "1",
+            "actual_weight": "2.0",
+            "receipt": (io.BytesIO(png_bytes), "drive-pod.png"),
+        },
+        headers={"X-CSRF-Token": csrf},
+        content_type="multipart/form-data",
+    )
+    assert created_res.status_code == 201
+    created = created_res.get_json()
+    sid = created["id"]
+    assert created["has_receipt"] is True
+
+    # Verify DB stored gdrive:<id> reference without duplicating into media_blobs
+    from db import get_connection
+    with client.application.app_context():
+        c = get_connection(client.application.config["DATABASE_PATH"])
+        try:
+            row = c.execute("SELECT receipt_stored_name FROM shipments WHERE id = ?", (sid,)).fetchone()
+            assert row["receipt_stored_name"] == "gdrive:drv-file-1"
+            assert c.execute("SELECT COUNT(*) FROM media_blobs WHERE stored_name = 'gdrive:drv-file-1'").fetchone()[0] == 0
+        finally:
+            c.close()
+
+    # Streaming works for both Ops API and public tracking
+    ops_rcpt = client.get(f"/api/shipments/{sid}/receipt")
+    assert ops_rcpt.status_code == 200
+    assert ops_rcpt.data == png_bytes
+    pub_rcpt = client.get("/api/public/track/FLC-GDRIVE-01/receipt")
+    assert pub_rcpt.status_code == 200
+    assert pub_rcpt.data == png_bytes
+
+    # Deleting the shipment removes shipment row while preserving Drive file + backup log
+    del_res = client.delete(f"/api/shipments/{sid}", headers={"X-CSRF-Token": csrf})
+    assert del_res.status_code == 200
+    assert "drv-file-1" in drive_files
+    backups = client.get("/api/settings/gdrive/backups").get_json()["backups"]
+    kept = [b for b in backups if b["awb"] == "FLC-GDRIVE-01"]
+    assert len(kept) == 1
+    assert kept[0]["status"] == "shipment_deleted"
+    assert kept[0]["drive_file_id"] == "drv-file-1"
+
+    # Syncing existing seeded DB receipts pushes FLC-SAMPLE-1001 to Google Drive
+    sync_res = client.post("/api/settings/gdrive/sync", json={}, headers={"X-CSRF-Token": csrf})
+    assert sync_res.status_code == 200
+    assert sync_res.get_json()["synced_count"] >= 1
+
+
+
 

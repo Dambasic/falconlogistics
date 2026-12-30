@@ -461,6 +461,39 @@
               <div id="pickup-list" style="display: grid; gap: 0.75rem;"></div>
             </div>
           </div>
+
+          <div class="panel" id="gdrive-settings-panel" style="margin-top: 1.25rem;">
+            <div class="panel-header">
+              <div>
+                <h2>Google Drive Receipt Storage &amp; Permanent Backup</h2>
+                <p style="margin: 0.25rem 0 0; font-size: 0.88rem; color: var(--ink-muted);">
+                  Store receipt photos/PDFs directly on your Google Drive account so Neon Postgres stays light and backups stay permanent even if a shipment is deleted.
+                </p>
+              </div>
+              <span id="gd-status-badge" class="status-chip">Checking...</span>
+            </div>
+
+            <div id="gd-feedback" class="alert" style="margin-bottom: 1rem;" hidden></div>
+
+            <div id="gd-summary-box" style="margin-bottom: 1rem; font-size: 0.92rem; color: var(--ink-secondary);"></div>
+
+            <div id="gd-setup-note" class="alert alert-warning" style="margin-bottom: 1rem;" hidden></div>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center; margin-bottom: 1rem;">
+              <a id="gd-connect-btn" href="/api/settings/gdrive/connect" class="btn btn-primary btn-sm" hidden>Link Google Account</a>
+              <a id="gd-open-folder-btn" href="https://drive.google.com" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" hidden>Open Drive Backup Folder &nearr;</a>
+              <button type="button" id="gd-sync-btn" class="btn btn-secondary btn-sm" hidden>Sync Existing DB Receipts to Drive</button>
+              <button type="button" id="gd-disconnect-btn" class="btn btn-ghost btn-sm" hidden>Unlink Account</button>
+            </div>
+
+            <div id="gd-backups-wrap" hidden>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+                <strong style="font-size:0.9rem; color:var(--falcon-purple);">Permanent Google Drive Receipt Backups</strong>
+                <button type="button" id="gd-refresh-backups-btn" class="btn btn-ghost btn-sm">Refresh</button>
+              </div>
+              <div id="gd-backups-list" style="display:grid; gap:0.45rem;"></div>
+            </div>
+          </div>
         </section>
 
         <!-- Section 5: Home Page Settings (Admin Only) -->
@@ -1251,6 +1284,6 @@
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 
   <script src="/static/js/stepper.min.js?v=6" defer></script>
-  <script src="/static/js/app.min.js?v=31" defer></script>
+  <script src="/static/js/app.min.js?v=32" defer></script>
 </body>
 </html>
